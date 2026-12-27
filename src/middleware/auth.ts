@@ -156,4 +156,3 @@ export function generateToken(payload: { id: string; tokenVersion: number }): st
     algorithm: JWT_ALGORITHM,
   } as jwt.SignOptions);
 }
-

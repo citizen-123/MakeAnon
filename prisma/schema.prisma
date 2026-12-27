@@ -193,4 +193,3 @@ model EmailLog {
   @@index([fromEmail])
   @@map("email_logs")
 }
-

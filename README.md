@@ -19,8 +19,8 @@
 
   <p align="center">
     A privacy-focused email masking and forwarding service that protects your real address from spam, trackers, and data breaches.
-    <br />
-    <a href="https://makeanon.info/api/docs"><strong>Explore the API docs »</strong></a>
+<br />
+<a href="https://makeanon.info/api/docs"><strong>Explore the API docs »</strong></a>
     <br />
     <br />
     <a href="https://makeanon.info">Live Service</a>
@@ -72,13 +72,13 @@
 **MakeAnon** lets anyone generate anonymous or custom email aliases (`@makeanon.info`, `@makeanon.xyz`, `@iamanon.lol`, or your own self-hosted domains) that forward mail to a real inbox without ever exposing it.
 
 Key highlights:
-* **No account required** — create and manage public aliases using a 48-hex-character management token.
-* **Encryption at rest** — destination addresses are encrypted with **AES-256-GCM** using per-alias keys derived via **HKDF-SHA256** from `MASTER_ENCRYPTION_KEY`.
-* **Blind lookups** — **HMAC-SHA256** hashes enforce per-email alias limits without storing plaintext.
-* **Deliverability built in** — outbound mail is signed with **DKIM (RSA-2048)** via Haraka and delivered directly to recipient MX servers.
-* **Hardened inbound SMTP** — STARTTLS with automatic cert syncing, per-alias rate limiting, exact and glob sender blocking (`*@spam.com`), in-flight memory budgeting, and incremental SHA-256 retry deduplication.
-* **Privacy-first logging & auto-cleanup** — masked sender addresses, `null` subjects, unverified aliases purged after 72 hours, disabled aliases after 30 days.
-* **Optional accounts & admin API** — JWT authentication with `tokenVersion` revocation, private alias management, and admin oversight endpoints.
+* **Optional accounts:** you can create and manage public aliases with a 48-hex-character management token without registering.
+* **Encryption at rest:** destination addresses are encrypted with **AES-256-GCM** using per-alias keys derived via **HKDF-SHA256** from `MASTER_ENCRYPTION_KEY`.
+* **Blind lookups:** **HMAC-SHA256** hashes enforce per-email alias limits without storing plaintext.
+* **Deliverability built in:** outbound mail is signed with **DKIM (RSA-2048)** via Haraka and delivered directly to recipient MX servers.
+* **Hardened inbound SMTP:** STARTTLS with automatic cert syncing, per-alias rate limiting, exact and glob sender blocking (`*@spam.com`), in-flight memory budgeting, and incremental SHA-256 retry deduplication.
+* **Privacy-first logging and auto-cleanup:** masked sender addresses, `null` subjects, unverified aliases purged after 72 hours, disabled aliases after 30 days.
+* **Optional accounts and admin API:** JWT authentication with `tokenVersion` revocation and private alias management, plus administrator endpoints.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -125,7 +125,7 @@ Run MakeAnon yourself in a few minutes with Docker Compose (recommended) or dire
    ```sh
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    ```
-   > Back up `MASTER_ENCRYPTION_KEY` securely — if lost, encrypted emails are unrecoverable.
+   > Back up `MASTER_ENCRYPTION_KEY` securely. If lost, encrypted emails are unrecoverable.
 3. Generate DKIM keys for each domain (see [DKIM & DNS Setup](#dkim--dns-setup)).
 4. Deploy with the automated rollout script (test gate → snapshot → backup → build → deploy → smoke checks):
    ```sh
@@ -183,7 +183,7 @@ sed '/^-/d' haraka/config/dkim/yourdomain.com/public | tr -d '\n'
 
 1. **Create an alias** via the web app at [makeanon.info](https://makeanon.info) or `POST /api/v1/alias`.
 2. **Verify your destination** by clicking the emailed link (unverified aliases are deleted after 72 hours).
-3. **Share your alias** with any site or sender — mail is forwarded to your real inbox with `Reply-To` preserved and destination encrypted at rest.
+3. **Share your alias** with any site or sender. Mail forwards to your real inbox with `Reply-To` preserved and destination encrypted at rest.
 4. **Manage your alias** via the management link/token to toggle, delete, or block senders (exact or glob patterns).
 
 ### Architecture
@@ -201,7 +201,7 @@ Docker services: `caddy` (`:80/:443`) → `app` (`:3000` API, `:25` SMTP) → `p
 
 ### API Overview
 
-Interactive OpenAPI docs are served at **`/api/docs`** (JSON spec at **`/api/docs.json`**). All API routes are prefixed with `/api/v1`.
+Interactive OpenAPI docs are served at **`/api/docs`** (JSON spec at **`/api/docs.json`**). Endpoints use the `/api/v1` prefix.
 
 **Create a public alias:**
 
@@ -287,7 +287,7 @@ See [`.env.example`](.env.example) and [`.env.docker.example`](.env.docker.examp
 - [x] Glob-pattern sender blocking & Redis-backed rate limiting (with in-memory fallback)
 - [x] Automated rollout/rollback scripts with pre-deploy DB backups
 - [x] Full unit, integration, functional, contract, smoke, and E2E test suites
-- [ ] Reply-from-alias support
+- [ ] Sending replies from aliases
 - [ ] Browser/DOM tests for the static SPA (`public/js/app.js`)
 - [ ] CI workflow running `test:coverage` and `test:e2e` on pull requests
 - [ ] Encrypted backup rotation & restore drills
@@ -299,7 +299,7 @@ See the [open issues](https://github.com/citizen-123/MakeAnon/issues) for a full
 <!-- CONTRIBUTING -->
 ## Contributing
 
-Contributions are welcome!
+Contributions are welcome.
 
 1. Fork the Project
 2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)

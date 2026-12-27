@@ -48,3 +48,9 @@ tmp/
 temp/
 backups/
 .releases/
+
+# Vale packages and grammars downloaded by `vale sync` (keep local vocabulary)
+/vale/styles/*
+!/vale/styles/config/
+/vale/styles/config/*
+!/vale/styles/config/vocabularies/
