@@ -139,7 +139,12 @@ export async function checkRateLimit(
     return { allowed: true, remaining: limit - 1, resetAt };
   }
 
-  const hashedId = crypto.createHash('sha256').update(identifier).digest('hex').substring(0, 32);
+  const pepper = process.env.MASTER_ENCRYPTION_KEY;
+  const hashedId = (
+    pepper
+      ? crypto.createHmac('sha256', pepper).update(identifier)
+      : crypto.createHash('sha256').update(identifier)
+  ).digest('hex').substring(0, 32);
   const rateLimitKey = key(`ratelimit:${hashedId}`);
 
   try {

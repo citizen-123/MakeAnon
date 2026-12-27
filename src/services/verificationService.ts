@@ -118,11 +118,10 @@ export async function verifyToken(
       return { success: false, error: 'Invalid token type' };
     }
 
-    // Mark token as used (conditional on still unused, so concurrent requests
-    // can't both consume it)
-    const consumed = await prisma.verificationToken.updateMany({
+    // Delete token atomically so concurrent requests can't both consume it and
+    // used rows do not linger to link email hash <-> aliasId <-> click time.
+    const consumed = await prisma.verificationToken.deleteMany({
       where: { id: verification.id, usedAt: null },
-      data: { usedAt: new Date() },
     });
     if (consumed.count === 0) {
       return { success: false, error: 'This verification link has already been used' };

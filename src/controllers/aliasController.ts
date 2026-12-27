@@ -910,7 +910,7 @@ export async function createPrivateAlias(req: AuthenticatedRequest, res: Respons
       }
     }
 
-    logger.info(`Private alias created: ${newAlias.fullAddress} for user ${userId}`);
+    logger.info('Private alias created');
 
     const { destinationIv: _iv, destinationSalt: _salt, destinationAuthTag: _tag, isEncrypted: _enc, destinationHash: _hash, ...safeAlias } = newAlias;
     res.status(201).json({

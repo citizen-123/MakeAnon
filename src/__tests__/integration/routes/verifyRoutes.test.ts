@@ -29,7 +29,7 @@ jest.mock('../../../services/database', () => ({
       findUnique: (args: unknown) => mockVerificationFindUnique(args),
       findFirst: (args: unknown) => mockVerificationFindFirst(args),
       create: (args: unknown) => mockVerificationCreate(args),
-      updateMany: (args: unknown) => mockVerificationUpdateMany(args),
+      deleteMany: (args: unknown) => mockVerificationUpdateMany(args),
     },
     alias: {
       findUnique: (args: unknown) => mockAliasFindUnique(args),

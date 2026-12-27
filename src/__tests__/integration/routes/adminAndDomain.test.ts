@@ -86,7 +86,7 @@ describe('Admin & Domain routes', () => {
     expect(db.user.update).not.toHaveBeenCalled();
   });
 
-  it('searches users by exact email HMAC when query contains @', async () => {
+  it('does not query users by email hash when query contains @', async () => {
     mockAdminUser(true);
     db.user.findMany.mockResolvedValue([]);
     db.user.count.mockResolvedValue(0);
@@ -98,7 +98,7 @@ describe('Admin & Domain routes', () => {
     expect(res.status).toBe(200);
     expect(db.user.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { emailHash: hashEmail('john.doe@gmail.com') },
+        where: {},
       })
     );
   });

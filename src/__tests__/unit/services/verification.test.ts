@@ -15,7 +15,6 @@ jest.mock('../../../services/database', () => ({
       findFirst: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
-      updateMany: jest.fn(),
       deleteMany: jest.fn()
     },
     $connect: jest.fn(),
@@ -194,7 +193,7 @@ describe('Verification Service', () => {
       };
 
       (prisma.verificationToken.findUnique as jest.Mock<(...args: any[]) => any>).mockResolvedValue(validToken);
-      (prisma.verificationToken.updateMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 1 });
+      (prisma.verificationToken.deleteMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 1 });
 
       const result = await verifyToken('valid-token');
 
@@ -204,7 +203,7 @@ describe('Verification Service', () => {
       expect(result.metadata).toEqual({ aliasAddress: 'test@example.com' });
     });
 
-    it('should mark token as used after verification', async () => {
+    it('should delete token atomically after verification', async () => {
       const validToken = {
         id: 'token-1',
         email: 'user@example.com',
@@ -216,13 +215,12 @@ describe('Verification Service', () => {
       };
 
       (prisma.verificationToken.findUnique as jest.Mock<(...args: any[]) => any>).mockResolvedValue(validToken);
-      (prisma.verificationToken.updateMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 1 });
+      (prisma.verificationToken.deleteMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 1 });
 
       await verifyToken('valid-token');
 
-      expect(prisma.verificationToken.updateMany).toHaveBeenCalledWith({
+      expect(prisma.verificationToken.deleteMany).toHaveBeenCalledWith({
         where: { id: 'token-1', usedAt: null },
-        data: { usedAt: expect.any(Date) }
       });
     });
 
@@ -235,7 +233,7 @@ describe('Verification Service', () => {
         expiresAt: new Date(Date.now() + 60000),
         usedAt: null
       });
-      (prisma.verificationToken.updateMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 0 });
+      (prisma.verificationToken.deleteMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 0 });
 
       const result = await verifyToken('valid-token');
 

@@ -21,8 +21,7 @@
     }
 
     log {
-        output stdout
-        format json
+        output discard
     }
 }
 
@@ -39,7 +38,6 @@ api.{$DOMAIN:makeanon.info} {
     }
 
     log {
-        output stdout
-        format json
+        output discard
     }
 }

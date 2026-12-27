@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client';
 import prisma from '../services/database';
 import { authenticate, requireAdmin } from '../middleware/auth';
 import { AuthenticatedRequest } from '../types';
-import { hashEmail } from '../utils/encryption';
 import { invalidateAliasCache, invalidateDomainsCache } from '../services/redis';
 import { runCleanup, invalidateUserAliasCaches } from '../services/aliasCleanup';
 import { parsePagination } from '../utils/helpers';
@@ -120,12 +119,10 @@ router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
     const { search } = req.query;
     const { page, limit, skip } = parsePagination(req.query.page, req.query.limit, 20, 100);
 
-    // Emails are encrypted at rest: an email search is an exact match on the HMAC
+    // Never search by destination/user email hash (closes admin confirmation oracle)
     let where = {};
-    if (typeof search === 'string' && search.length > 0 && search.length <= 320) {
-      where = search.includes('@')
-        ? { emailHash: hashEmail(search) }
-        : { name: { contains: search } };
+    if (typeof search === 'string' && search.length > 0 && search.length <= 320 && !search.includes('@')) {
+      where = { name: { contains: search } };
     }
 
     const [users, total] = await Promise.all([
@@ -232,10 +229,6 @@ router.get('/aliases', async (req: AuthenticatedRequest, res: Response) => {
         { alias: { contains: search } },
         { fullAddress: { contains: search } },
       ];
-      // destinationEmail is encrypted — use hash-based exact match for email searches
-      if (search.includes('@')) {
-        where.OR.push({ destinationHash: hashEmail(search) });
-      }
     }
     if (active !== undefined) {
       if (active !== 'true' && active !== 'false') {

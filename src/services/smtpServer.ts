@@ -392,7 +392,7 @@ export async function processEmail(
     const messageFingerprint = `${parsed.messageId || ''}\n${rawHash}`;
     let forwardFailed = false;
 
-    logger.info(`Received email from ${maskEmail(fromAddress)} to ${recipients.join(', ')}`);
+    logger.info(`Received email for ${recipients.length} recipient(s)`);
 
     for (const recipientAddress of recipients) {
       // Parse the recipient address
@@ -428,7 +428,7 @@ export async function processEmail(
 
       // Check if sender (envelope or From header) is blocked
       if (isSenderBlocked(senderAddresses, alias.blockedSenders)) {
-        logger.info(`Sender blocked for ${alias.fullAddress}: ${maskEmail(fromAddress)}`);
+        logger.info(`Sender blocked for ${alias.fullAddress}`);
         await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, 'blocked', alias.isPrivate, 'Sender is blocked', Date.now() - startTime);
 
         try {
