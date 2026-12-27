@@ -18,6 +18,8 @@
     "test:security": "jest src/__tests__/security",
     "test:regression": "jest src/__tests__/regression",
     "test:integration": "jest src/__tests__/integration",
+    "test:contract": "jest src/__tests__/contract",
+    "test:smoke": "jest src/__tests__/smoke",
     "test:e2e": "jest --testPathIgnorePatterns=/node_modules/ --testMatch '**/__tests__/e2e/**/*.e2e.test.ts'",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",

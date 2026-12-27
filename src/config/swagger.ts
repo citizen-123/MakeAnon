@@ -61,8 +61,9 @@ Aliases are managed using a management token provided when the alias is created.
           properties: {
             id: { type: 'string', format: 'uuid' },
             domain: { type: 'string', example: 'makeanon.info' },
-            isActive: { type: 'boolean' },
-            isPublic: { type: 'boolean' },
+            description: { type: 'string', nullable: true },
+            isDefault: { type: 'boolean' },
+            aliasCount: { type: 'integer' },
           },
         },
       },

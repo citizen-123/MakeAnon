@@ -21,7 +21,6 @@
  *                     database: { type: boolean }
  *                     redis: { type: boolean }
  *                 timestamp: { type: string, format: date-time }
- *                 version: { type: string }
  *       503:
  *         description: Service is unhealthy
  * /stats:
@@ -141,16 +140,18 @@
  *         application/json:
  *           schema:
  *             type: object
- *             required: [aliasEmail]
  *             properties:
- *               aliasEmail:
+ *               aliasId:
+ *                 type: string
+ *                 format: uuid
+ *               email:
  *                 type: string
  *                 format: email
  *     responses:
  *       200:
- *         description: Verification email sent
- *       404:
- *         description: Alias not found
+ *         description: Generic response to prevent alias enumeration
+ *       400:
+ *         description: Invalid alias ID or email
  * /manage/{token}:
  *   get:
  *     tags: [Aliases]
