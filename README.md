@@ -1,241 +1,224 @@
-# MakeAnon - Email Masking Service
+<!-- Improved compatibility of back to top link: See: https://github.com/othneildrew/Best-README-Template/pull/73 -->
+<a id="readme-top"></a>
 
-A privacy-focused email masking service that lets you create email aliases to protect your real address from spam and data breaches. No account required.
+<!-- PROJECT SHIELDS -->
+[![Contributors][contributors-shield]][contributors-url]
+[![Forks][forks-shield]][forks-url]
+[![Stargazers][stars-shield]][stars-url]
+[![Issues][issues-shield]][issues-url]
+[![MIT License][license-shield]][license-url]
 
-## Live Service
+<!-- PROJECT LOGO -->
+<br />
+<div align="center">
+  <a href="https://makeanon.info">
+    <img src="assets/logo.jpg" alt="MakeAnon Logo" width="88" height="88">
+  </a>
 
-| Service | URL |
-|---------|-----|
-| **Web App** | https://makeanon.info |
-| **API** | https://api.makeanon.info |
-| **API Docs** | https://makeanon.info/api/docs |
+  <h3 align="center">MakeAnon</h3>
 
-### Available Domains
+  <p align="center">
+    A privacy-focused email masking and forwarding service that protects your real address from spam, trackers, and data breaches.
+    <br />
+    <a href="https://makeanon.info/api/docs"><strong>Explore the API docs »</strong></a>
+    <br />
+    <br />
+    <a href="https://makeanon.info">Live Service</a>
+    &middot;
+    <a href="https://github.com/citizen-123/MakeAnon/issues/new?labels=bug">Report Bug</a>
+    &middot;
+    <a href="https://github.com/citizen-123/MakeAnon/issues/new?labels=enhancement">Request Feature</a>
+  </p>
+</div>
 
-- `@makeanon.info`
-- `@makeanon.xyz`
-- `@iamanon.lol`
+<!-- TABLE OF CONTENTS -->
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li>
+      <a href="#about-the-project">About The Project</a>
+      <ul>
+        <li><a href="#built-with">Built With</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#getting-started">Getting Started</a>
+      <ul>
+        <li><a href="#prerequisites">Prerequisites</a></li>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#dkim--dns-setup">DKIM &amp; DNS Setup</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#usage">Usage</a>
+      <ul>
+        <li><a href="#architecture">Architecture</a></li>
+        <li><a href="#api-overview">API Overview</a></li>
+        <li><a href="#testing">Testing</a></li>
+      </ul>
+    </li>
+    <li><a href="#configuration">Configuration</a></li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#contributing">Contributing</a></li>
+    <li><a href="#license">License</a></li>
+    <li><a href="#contact">Contact</a></li>
+    <li><a href="#acknowledgments">Acknowledgments</a></li>
+  </ol>
+</details>
 
-## How It Works
+<!-- ABOUT THE PROJECT -->
+## About The Project
 
-1. **Create an alias** - Enter your real email and get a random or custom alias
-2. **Verify your email** - Click the verification link (aliases auto-delete after 72 hours if unverified)
-3. **Use your alias** - Give it out to websites, newsletters, etc.
-4. **Manage via token** - Use the management link to disable, delete, or block senders
+**MakeAnon** lets anyone generate anonymous or custom email aliases (`@makeanon.info`, `@makeanon.xyz`, `@iamanon.lol`, or your own self-hosted domains) that forward mail to a real inbox without ever exposing it.
 
-All emails sent to your alias are forwarded to your real address. Your real email is never exposed. Destination addresses are encrypted at rest with AES-256-GCM — plaintext never touches the database.
+Key highlights:
+* **No account required** — create and manage public aliases using a 48-hex-character management token.
+* **Encryption at rest** — destination addresses are encrypted with **AES-256-GCM** using per-alias keys derived via **HKDF-SHA256** from `MASTER_ENCRYPTION_KEY`.
+* **Blind lookups** — **HMAC-SHA256** hashes enforce per-email alias limits without storing plaintext.
+* **Deliverability built in** — outbound mail is signed with **DKIM (RSA-2048)** via Haraka and delivered directly to recipient MX servers.
+* **Hardened inbound SMTP** — STARTTLS with automatic cert syncing, per-alias rate limiting, exact and glob sender blocking (`*@spam.com`), in-flight memory budgeting, and incremental SHA-256 retry deduplication.
+* **Privacy-first logging & auto-cleanup** — masked sender addresses, `null` subjects, unverified aliases purged after 72 hours, disabled aliases after 30 days.
+* **Optional accounts & admin API** — JWT authentication with `tokenVersion` revocation, private alias management, and admin oversight endpoints.
 
-## Features
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-- **No account required** - Create and manage aliases with just your email and a management token
-- **Encryption at rest** - Destination emails encrypted with AES-256-GCM; per-alias keys derived via HKDF-SHA256
-- **Email hashing** - HMAC-SHA256 hashes enable alias-per-email limits without storing plaintext
-- **Multiple domains** - Choose from several alias domains
-- **Custom aliases** - Pick your own alias name (4-32 chars, alphanumeric with hyphens/underscores) or get a random one
-- **DKIM signing** - Outbound emails are DKIM-signed (RSA-2048) via Haraka for deliverability
-- **Sender blocking** - Block specific senders or glob patterns (`*@spam.com`, `spammer@*`) per alias
-- **Rate limiting** - Redis-backed per-alias and per-IP rate limiting
-- **Auto-cleanup** - Unverified aliases deleted after 72 hours, disabled aliases after 30 days, expired tokens hourly
-- **User accounts** - Optional registration for managing private aliases with higher limits
-- **Admin dashboard** - User management, global stats, alias oversight, manual cleanup
-- **Email logging** - Configurable log levels (NONE/PRIVATE/PUBLIC/ALL) with masked sender addresses
-- **Swagger docs** - Interactive API documentation at `/api/docs`
+### Built With
 
-## Architecture Overview
+* [![Node.js][Node.js-shield]][Node.js-url]
+* [![TypeScript][TypeScript-shield]][TypeScript-url]
+* [![Express][Express-shield]][Express-url]
+* [![Prisma][Prisma-shield]][Prisma-url]
+* [![PostgreSQL][PostgreSQL-shield]][PostgreSQL-url]
+* [![Redis][Redis-shield]][Redis-url]
+* [![Docker][Docker-shield]][Docker-url]
+* [![Caddy][Caddy-shield]][Caddy-url]
 
-### Email Flow
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
+<!-- GETTING STARTED -->
+## Getting Started
+
+Run MakeAnon yourself in a few minutes with Docker Compose (recommended) or directly on Node.js.
+
+### Prerequisites
+
+* **Docker & Docker Compose** (recommended for full stack with Haraka, Postgres, Redis, Caddy, and certsync)
+* **Node.js `>= 20.0.0`** & **npm** (for local development or manual hosting)
+* **OpenSSL** (for generating DKIM keys)
+* Inbound **port 25** open if receiving mail directly from the internet
+
+### Installation
+
+#### Docker Compose (Recommended)
+
+1. Clone the repository
+   ```sh
+   git clone https://github.com/citizen-123/MakeAnon.git
+   cd MakeAnon
+   ```
+2. Configure environment variables
+   ```sh
+   cp .env.docker.example .env.docker
+   # Set at minimum: DB_PASSWORD, JWT_SECRET, MASTER_ENCRYPTION_KEY, PUBLIC_IP, EMAIL_DOMAINS
+   ```
+   Generate a 32-byte encryption key:
+   ```sh
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+   > Back up `MASTER_ENCRYPTION_KEY` securely — if lost, encrypted emails are unrecoverable.
+3. Generate DKIM keys for each domain (see [DKIM & DNS Setup](#dkim--dns-setup)).
+4. Deploy with the automated rollout script (test gate → snapshot → backup → build → deploy → smoke checks):
+   ```sh
+   ./scripts/rollout.sh
+   ```
+   To roll back a release:
+   ```sh
+   ./scripts/rollback.sh <RELEASE_ID>
+   ```
+
+#### Manual Installation
+
+```sh
+git clone https://github.com/citizen-123/MakeAnon.git
+cd MakeAnon
+npm install
+cp .env.example .env
+npm run db:generate
+npm run db:push
+npm run build
+npm start
 ```
-                         Inbound                              Outbound
-                        ┌──────────────────────────────────────────────────────┐
-                        │                                                      │
-  Internet ──► MX ──► SMTP Server (port 25)                                    │
-                        │                                                      │
-                        ├─ Domain validation                                   │
-                        ├─ Alias lookup (Redis cache → DB)                     │
-                        ├─ Active / verified check                             │
-                        ├─ Blocked sender check (exact + glob)                 │
-                        ├─ Rate limit check                                    │
-                        ├─ Decrypt destination (AES-256-GCM)                   │
-                        │                                                      │
-                        └──► Forward via Haraka (port 2525) ──► DKIM sign ──► Recipient MTA
+
+### DKIM & DNS Setup
+
+Generate an RSA-2048 keypair per domain (private keys are gitignored):
+
+```sh
+mkdir -p haraka/config/dkim/yourdomain.com
+openssl genrsa -out haraka/config/dkim/yourdomain.com/private 2048
+openssl rsa -in haraka/config/dkim/yourdomain.com/private -pubout -out haraka/config/dkim/yourdomain.com/public
+echo "selector" > haraka/config/dkim/yourdomain.com/selector
 ```
 
-### Docker Container Layout
+Add these DNS records for each alias domain:
 
-```
-┌─────────────────────────────────────────────────────┐
-│  Docker Compose Stack                               │
-│                                                     │
-│  ┌──────────┐  ┌───────────────┐  ┌──────────────┐ │
-│  │ Caddy    │  │ App           │  │ Haraka       │ │
-│  │ :80/:443 │──│ :3000 (HTTP)  │──│ :2525 (SMTP) │ │
-│  │ HTTPS    │  │ :25   (SMTP)  │  │ DKIM signing │ │
-│  └──────────┘  └───────┬───────┘  └──────────────┘ │
-│                        │                            │
-│               ┌────────┴────────┐                   │
-│               │                 │                   │
-│         ┌─────┴─────┐   ┌──────┴──────┐            │
-│         │ PostgreSQL │   │ Redis       │            │
-│         │ :5432      │   │ :6379       │            │
-│         │ Encrypted  │   │ Cache +     │            │
-│         │ storage    │   │ Rate limits │            │
-│         └────────────┘   └─────────────┘            │
-└─────────────────────────────────────────────────────┘
+| Type | Name | Value |
+|------|------|-------|
+| **MX** | `@` | `10 mail.yourdomain.com` |
+| **A** | `mail` | `YOUR_SERVER_IP` |
+| **SPF** | `@` | `v=spf1 ip4:YOUR_SERVER_IP ~all` |
+| **DKIM** | `selector._domainkey` | `v=DKIM1; k=rsa; p=<public key without headers/newlines>` |
+| **DMARC** | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:admin@yourdomain.com` |
+
+Extract the DNS-ready DKIM public key:
+
+```sh
+sed '/^-/d' haraka/config/dkim/yourdomain.com/public | tr -d '\n'
 ```
 
-### Tech Stack
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-| Component | Technology | Version |
-|-----------|-----------|---------|
-| Runtime | Node.js | >=20.0.0 |
-| Framework | Express | 5.x |
-| Language | TypeScript | 5.x |
-| ORM | Prisma | 7.x |
-| Database | PostgreSQL | 17-alpine |
-| Cache | Redis (ioredis) | 7-alpine |
-| Inbound SMTP | smtp-server | 3.x |
-| Outbound SMTP | Haraka (DKIM) | latest |
-| Email parsing | mailparser | 3.x |
-| Email sending | nodemailer | 8.x |
-| Auth | jsonwebtoken + bcryptjs | — |
-| Validation | express-validator + zod | — |
-| Logging | winston | 3.x |
-| Reverse proxy | Caddy | 2-alpine |
-| API docs | swagger-jsdoc + swagger-ui-express | — |
+<!-- USAGE -->
+## Usage
 
-## Security & Encryption Model
+1. **Create an alias** via the web app at [makeanon.info](https://makeanon.info) or `POST /api/v1/alias`.
+2. **Verify your destination** by clicking the emailed link (unverified aliases are deleted after 72 hours).
+3. **Share your alias** with any site or sender — mail is forwarded to your real inbox with `Reply-To` preserved and destination encrypted at rest.
+4. **Manage your alias** via the management link/token to toggle, delete, or block senders (exact or glob patterns).
 
-### Encryption at Rest (AES-256-GCM + HKDF)
+### Architecture
 
-Destination email addresses are never stored in plaintext. Each alias gets a unique encryption key derived from a master key:
+```text
+Internet ──► MX :25 ──► smtp-server (STARTTLS, in-flight byte cap)
+                          ├─ Validate domain against PostgreSQL
+                          ├─ Look up alias (Redis cache → PostgreSQL)
+                          ├─ Check active / verified / expiry / owner / blocklist / rate limit
+                          ├─ Decrypt destination (AES-256-GCM + HKDF-SHA256)
+                          └─► Haraka :2525 ──► DKIM sign ──► Recipient MX
+```
 
-1. A 32-byte **master encryption key** (`MASTER_ENCRYPTION_KEY`) is set at deployment
-2. Per-alias keys are derived using **HKDF-SHA256** with context `makeanon-alias-{aliasId}` and a random 32-byte salt
-3. The destination email is encrypted with **AES-256-GCM** using a random 16-byte IV
-4. The database stores four fields per alias (all base64-encoded):
+Docker services: `caddy` (`:80/:443`) → `app` (`:3000` API, `:25` SMTP) → `postgres` (`:5432`), `redis` (`:6379`), `haraka` (`:2525`), `certsync` (syncs Caddy's Let's Encrypt cert to `/certs/smtp.{crt,key}`).
 
-| Field | Description |
-|-------|-------------|
-| `destinationEmail` | AES-256-GCM ciphertext |
-| `destinationIv` | 16-byte initialization vector |
-| `destinationSalt` | 32-byte HKDF salt |
-| `destinationAuthTag` | 16-byte GCM authentication tag |
+### API Overview
 
-Plaintext is only held in memory during encrypt/decrypt operations. On startup, the server runs a test encrypt/decrypt cycle to verify the key is valid.
+Interactive OpenAPI docs are served at **`/api/docs`** (JSON spec at **`/api/docs.json`**). All API routes are prefixed with `/api/v1`.
 
-### Email Hashing (HMAC-SHA256)
-
-To enforce per-email alias limits without storing plaintext addresses, a **HMAC-SHA256** hash is computed using the master key as a pepper:
-
-- Stored as `destinationHash` on each alias
-- Indexed for efficient lookups
-- Enables counting how many aliases a given email has without exposing it
-
-### Email Logging Privacy
-
-Sender addresses are masked in logs using the pattern `j*****e@gmail.com` (first char, asterisks, last char visible). The `subject` field is stored as `null`. Log verbosity is controlled by the `LOG` environment variable:
-
-| Level | Behavior |
-|-------|----------|
-| `NONE` | No email activity logged |
-| `PRIVATE` | Only log private (registered user) aliases |
-| `PUBLIC` | Only log public (anonymous) aliases |
-| `ALL` | Log all email activity (default) |
-
-### Management Tokens
-
-Public aliases (no account) are managed via a 48-hex-character token (24 random bytes). This enables stateless alias management without requiring registration. Tokens are unique per alias with a configurable expiry (default: 365 days).
-
-### JWT Authentication
-
-Registered users authenticate via JWT tokens (default 7-day expiry). Password requirements: 8+ characters with uppercase, lowercase, and a number. Tokens are verified on each request by checking user existence and `isActive` status.
-
-### Sender Blocking
-
-Each alias can maintain a blocklist with two match modes:
-
-- **Exact match** - Block a specific email address
-- **Glob patterns** - Use `*` (any characters) and `?` (single character) wildcards, e.g. `*@spam.com` or `newsletter-*@example.com`
-
-Glob patterns are converted to regex with ReDoS-safe escaping.
-
-### DKIM Signing
-
-Outbound emails are signed with RSA-2048 DKIM keys via Haraka. Each domain has its own keypair under `haraka/config/dkim/{domain}/`. Headers signed: `from`, `to`, `subject`, `date`, `message-id`.
-
-### Security Headers
-
-- **Helmet.js** - Sets secure HTTP headers (X-Content-Type-Options, X-Frame-Options, etc.)
-- **CORS** - Configurable allowed origin via `CORS_ORIGIN` (defaults to `BASE_URL`; never use `*` in production)
-- **HSTS / CSP** - Enforced via Caddy reverse proxy
-- **Trust proxy** - Enabled for accurate IP detection behind reverse proxy
-
-## Email Flow
-
-### Inbound (Receiving)
-
-1. Email arrives at **port 25** via MX record
-2. `smtp-server` accepts the connection
-3. Recipient address is validated against configured domains
-4. Alias is looked up (Redis cache first, then database)
-5. Checks: alias is active, email is verified, sender is not blocked
-6. Per-alias rate limit check (default: 30 emails/minute)
-7. Destination email is decrypted from the database
-8. Email is forwarded via Haraka with `[via alias@domain]` subject prefix
-9. Forwarding headers added: `X-MakeAnon-*`
-10. `Reply-To` is set to the original sender
-
-### Outbound (Forwarding via Haraka)
-
-1. App sends to Haraka on **port 2525** via nodemailer (connection pool: 5 max connections, 100 max messages)
-2. Haraka signs the email with **DKIM** for the alias domain
-3. Haraka delivers directly to the recipient's MX server (no external SMTP provider needed)
-4. SPF/DMARC alignment is handled by DNS configuration
-
-### Attachment Support
-
-Emails with attachments are forwarded intact via `mailparser`. Maximum email size: **25 MB** (configurable via `MAX_EMAIL_SIZE_BYTES`).
-
-## API Reference
-
-All endpoints are prefixed with `/api/v1`.
-
-### Public Alias Management (No Auth)
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/alias` | Create a new alias |
-| `GET` | `/verify/:token` | Verify alias email |
-| `POST` | `/verify/resend` | Resend verification email |
-| `POST` | `/management-link` | Request management link resend |
-| `GET` | `/manage/:token` | Get alias details by management token |
-| `PUT` / `PATCH` | `/manage/:token` | Update alias via management token |
-| `DELETE` | `/manage/:token` | Delete alias via management token |
-| `POST` | `/manage/:token/block` | Block a sender (supports glob patterns) |
-| `DELETE` | `/manage/:token/block/:senderId` | Unblock a sender |
-| `GET` | `/domains` | List available domains |
-| `GET` | `/domains/:id` | Get domain details |
-| `GET` | `/health` | Health check (database, Redis, version) |
-| `GET` | `/stats` | Global statistics (cached 1 min) |
-
-#### Create Alias
+**Create a public alias:**
 
 ```http
 POST /api/v1/alias
 Content-Type: application/json
 
 {
-  "destinationEmail": "your@email.com",
-  "customAlias": "myalias",       // optional (4-32 chars)
-  "domainId": "uuid",             // optional
-  "label": "Shopping",            // optional
-  "description": "For online stores",  // optional
-  "expiresIn": 30                 // optional, days until expiry
+  "destinationEmail": "you@example.com",
+  "customAlias": "shopping",
+  "domainId": "uuid",
+  "label": "Online Stores",
+  "expiresIn": 30
 }
 ```
 
-#### Block Sender
+**Block a sender (exact or glob pattern):**
 
 ```http
 POST /api/v1/manage/:token/block
@@ -243,347 +226,142 @@ Content-Type: application/json
 
 {
   "email": "*@spam.com",
-  "reason": "Spam",               // optional
-  "isPattern": true               // optional, enables glob matching
+  "reason": "Unsolicited mail",
+  "isPattern": true
 }
 ```
 
-### Authentication
+| Area | Endpoints |
+|------|-----------|
+| **Public** | `POST /alias`, `GET /verify/:token`, `POST /verify/resend`, `POST /management-link`, `GET/PUT/PATCH/DELETE /manage/:token`, `POST /manage/:token/block`, `DELETE /manage/:token/block/:senderId`, `GET /domains`, `GET /domains/:id`, `GET /health`, `GET /stats` |
+| **Auth** | `POST /auth/signup`, `POST /auth/login`, `GET/PUT /auth/profile`, `POST /auth/change-password`, `DELETE /auth/account` |
+| **Private Aliases** *(JWT)* | `POST/GET /aliases`, `GET /aliases/stats`, `GET /aliases/logs`, `GET/PUT/PATCH/DELETE /aliases/:id`, `POST /aliases/:id/toggle` |
+| **Domains** *(Admin)* | `POST /domains`, `PUT/PATCH /domains/:id`, `DELETE /domains/:id`, `POST /domains/:id/toggle` |
+| **Admin** *(JWT + Admin)* | `GET /admin/stats`, `GET /admin/users`, `PUT /admin/users/:id`, `GET /admin/aliases`, `DELETE /admin/aliases/:id`, `GET /admin/logs`, `POST /admin/cleanup` |
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/auth/signup` | Create user account |
-| `POST` | `/auth/login` | Login (returns JWT) |
-| `GET` | `/auth/profile` | Get user profile |
-| `PUT` | `/auth/profile` | Update profile |
-| `POST` | `/auth/change-password` | Change password |
-| `DELETE` | `/auth/account` | Delete account |
+### Testing
 
-### Private Aliases (JWT Required)
+MakeAnon includes unit, integration, functional, contract, smoke, security, regression, and live-stack E2E suites (36 suites, 558 tests, 91%+ statement coverage):
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/aliases` | Create private alias |
-| `GET` | `/aliases` | List user's aliases (paginated, filterable) |
-| `GET` | `/aliases/stats` | User alias statistics |
-| `GET` | `/aliases/logs` | User email logs (paginated) |
-| `GET` | `/aliases/:id` | Get alias with email logs |
-| `PUT` / `PATCH` | `/aliases/:id` | Update alias |
-| `DELETE` | `/aliases/:id` | Delete alias |
-| `POST` | `/aliases/:id/toggle` | Toggle active status |
+```sh
+npm test                 # Run all non-E2E suites
+npm run test:unit        # Unit tests
+npm run test:integration # Route & middleware integration tests
+npm run test:functional  # End-to-end mocked consumer journeys
+npm run test:contract    # OpenAPI, response envelope, error & header contracts
+npm run test:smoke       # Fast CI/pre-deploy smoke checks
+npm run test:security    # Security tests
+npm run test:regression  # Audit regression tests
+npm run test:coverage    # Enforce Jest coverage thresholds
+npm run typecheck        # TypeScript check without emitting
+npm run lint             # ESLint
 
-### Domain Management
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| `GET` | `/domains` | None | List active domains |
-| `GET` | `/domains/:id` | None | Get domain details |
-| `POST` | `/domains` | JWT + Admin | Create domain |
-| `PUT` / `PATCH` | `/domains/:id` | JWT + Admin | Update domain |
-| `DELETE` | `/domains/:id` | JWT + Admin | Delete domain |
-| `POST` | `/domains/:id/toggle` | JWT + Admin | Toggle domain status |
-
-### Admin (JWT + Admin Role)
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/admin/stats` | Dashboard statistics |
-| `GET` | `/admin/users` | List all users (paginated, searchable) |
-| `PUT` | `/admin/users/:id` | Update user (isActive, isAdmin, maxAliases) |
-| `GET` | `/admin/aliases` | List all aliases (paginated, searchable) |
-| `DELETE` | `/admin/aliases/:id` | Delete alias |
-| `GET` | `/admin/logs` | View all email logs |
-| `POST` | `/admin/cleanup` | Run manual cleanup |
-
-## Self-Hosting
-
-### Docker (Recommended)
-
-The easiest way to deploy MakeAnon is with Docker Compose. The stack includes:
-
-- **App** - Node.js API + inbound SMTP server
-- **Haraka** - Outbound SMTP relay with DKIM signing
-- **PostgreSQL** - Database with encrypted email storage
-- **Redis** - Caching and rate limiting
-- **Caddy** - Reverse proxy with automatic HTTPS
-
-```bash
-git clone https://github.com/citizen-123/MakeAnon.git
-cd MakeAnon
-
-# Configure environment
-cp .env.docker.example .env
-# Edit .env with your settings (see Configuration Reference below)
-# At minimum: DB_PASSWORD, JWT_SECRET, MASTER_ENCRYPTION_KEY, EMAIL_DOMAINS
-
-# Generate DKIM keys for your domains (see DKIM Key Generation below)
-
-# Deploy (all five containers including Caddy)
-./scripts/deploy.sh
+# Live E2E suite against isolated Docker dev stack
+npm run dev:up && npm run test:e2e && npm run dev:down
 ```
 
-#### Docker Commands
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-```bash
-# View logs
-docker compose logs -f
+<!-- CONFIGURATION -->
+## Configuration
 
-# Stop services
-docker compose down
+See [`.env.example`](.env.example) and [`.env.docker.example`](.env.docker.example) for the complete reference.
 
-# Restart
-docker compose restart
+| Group | Variables |
+|-------|-----------|
+| **Required** | `MASTER_ENCRYPTION_KEY`, `DATABASE_URL` (or `DB_PASSWORD` in Docker), `JWT_SECRET`, `EMAIL_DOMAINS`, `PUBLIC_IP` (Docker) |
+| **Server** | `PORT` (`3000`), `HOST` (`0.0.0.0`), `NODE_ENV`, `BASE_URL`, `CORS_ORIGIN`, `ENABLE_API_DOCS` (`true`) |
+| **Inbound SMTP** | `SMTP_ENABLED` (`true`), `SMTP_PORT` (`25`), `SMTP_HOST` (`0.0.0.0`), `SMTP_TLS_ENABLED`, `SMTP_TLS_KEY_PATH` (`/certs/smtp.key`), `SMTP_TLS_CERT_PATH` (`/certs/smtp.crt`), `MAX_EMAIL_SIZE_BYTES` (`26214400`), `SMTP_MAX_CLIENTS` (`50`), `SMTP_MAX_IN_FLIGHT_BYTES` (`104857600`) |
+| **Outbound SMTP** | `SMTP_OUTBOUND_HOST` (`haraka`), `SMTP_OUTBOUND_PORT` (`2525`), `SMTP_OUTBOUND_SECURE` (`false`), `SMTP_OUTBOUND_USER`, `SMTP_OUTBOUND_PASS`, `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` |
+| **Rate Limits** | `RATE_LIMIT_WINDOW_MS` (`900000`), `RATE_LIMIT_MAX_REQUESTS` (`100`), `ALIAS_CREATION_LIMIT_PER_HOUR` (`10`), `ALIAS_CREATION_LIMIT_PER_IP_PER_HOUR` (`20`), `FORWARD_LIMIT_PER_MINUTE` (`30`) |
+| **Aliases & Cleanup** | `MAX_ALIASES_PER_EMAIL` (`10`), `MAX_ALIASES_PER_USER` (`100`), `ALIAS_LENGTH` (`8`), `ALLOW_CUSTOM_ALIASES` (`true`), `REQUIRE_EMAIL_VERIFICATION` (`true`), `BLOCK_DISPOSABLE_EMAILS` (`false`), `LOG` (`ALL`), `CLEANUP_INTERVAL_HOURS` (`1`), `LOG_RETENTION_DAYS` (`30`), `DELETE_EXPIRED_ALIASES` (`true`) |
 
-# Open a shell in the app container
-docker compose exec app sh
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-# Backup database
-./scripts/backup.sh
+<!-- ROADMAP -->
+## Roadmap
 
-# Restore database
-./scripts/restore.sh backups/makeanon_YYYYMMDD_HHMMSS.sql.gz
-```
+- [x] Anonymous public aliases with token management
+- [x] AES-256-GCM + HKDF-SHA256 encryption at rest & HMAC-SHA256 lookups
+- [x] Haraka outbound relay with RSA-2048 DKIM signing
+- [x] Glob-pattern sender blocking & Redis-backed rate limiting (with in-memory fallback)
+- [x] Automated rollout/rollback scripts with pre-deploy DB backups
+- [x] Full unit, integration, functional, contract, smoke, and E2E test suites
+- [ ] Reply-from-alias support
+- [ ] Browser/DOM tests for the static SPA (`public/js/app.js`)
+- [ ] CI workflow running `test:coverage` and `test:e2e` on pull requests
+- [ ] Encrypted backup rotation & restore drills
 
-### Manual Installation
+See the [open issues](https://github.com/citizen-123/MakeAnon/issues) for a full list of proposed features and known issues.
 
-```bash
-git clone https://github.com/citizen-123/MakeAnon.git
-cd MakeAnon
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-npm install
-cp .env.example .env
-# Edit .env with your configuration
+<!-- CONTRIBUTING -->
+## Contributing
 
-npm run db:generate
-npm run db:push
-npm run build
-npm start
-```
+Contributions are welcome!
 
-Requires: Node.js 20+, PostgreSQL 14+, Redis (optional but strongly recommended for rate limiting and caching).
+1. Fork the Project
+2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
+3. Make your changes and run `npm run typecheck && npm test`
+4. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
+5. Push to the Branch (`git push origin feature/AmazingFeature`)
+6. Open a Pull Request
 
-### DKIM Key Generation
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-Each email domain needs an RSA-2048 DKIM keypair for signed outbound mail:
-
-```bash
-# Generate DKIM keys for your domain
-mkdir -p haraka/config/dkim/yourdomain.com
-openssl genrsa -out haraka/config/dkim/yourdomain.com/private 2048
-openssl rsa -in haraka/config/dkim/yourdomain.com/private \
-  -pubout -out haraka/config/dkim/yourdomain.com/public
-echo "selector" > haraka/config/dkim/yourdomain.com/selector
-```
-
-The private keys are excluded from git via `.gitignore`.
-
-### DNS Setup
-
-Configure these DNS records for each email domain:
-
-| Type | Name | Value |
-|------|------|-------|
-| **MX** | `@` | `10 mail.yourdomain.com` |
-| **A** | `mail` | `YOUR_SERVER_IP` |
-| **SPF** | `@` | `v=spf1 ip4:YOUR_SERVER_IP ~all` |
-| **DKIM** | `selector._domainkey` | `v=DKIM1; k=rsa; p=YOUR_PUBLIC_KEY` |
-| **DMARC** | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:admin@yourdomain.com` |
-
-To get the DKIM public key value for DNS:
-
-```bash
-# Extract the key (remove header/footer/newlines)
-sed '/^-/d' haraka/config/dkim/yourdomain.com/public | tr -d '\n'
-```
-
-## Configuration Reference
-
-### Required
-
-| Variable | Description |
-|----------|-------------|
-| `MASTER_ENCRYPTION_KEY` | 32-byte hex (64 chars). Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Back this up — if lost, all encrypted emails are unrecoverable.** |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `JWT_SECRET` | JWT signing secret (min 32 chars) |
-| `EMAIL_DOMAINS` | Comma-separated list of alias domains (first is default) |
-
-### Server
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PORT` | `3000` | HTTP API port |
-| `HOST` | `0.0.0.0` | Bind address |
-| `NODE_ENV` | `development` | `development` or `production` |
-| `BASE_URL` | `http://localhost:3000` | Public URL for links in emails |
-| `CORS_ORIGIN` | value of `BASE_URL` | Allowed CORS origin (never use `*` in production) |
-
-### SMTP Inbound (Receiving)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `SMTP_PORT` | `25` | Inbound SMTP port |
-| `SMTP_HOST` | `0.0.0.0` | SMTP bind address |
-| `SMTP_ENABLED` | `true` | Enable/disable inbound SMTP |
-| `SMTP_TLS_ENABLED` | `false` | Enable STARTTLS |
-| `SMTP_TLS_KEY_PATH` | — | Path to TLS private key |
-| `SMTP_TLS_CERT_PATH` | — | Path to TLS certificate |
-| `MAX_EMAIL_SIZE_BYTES` | `26214400` | Max email size (25 MB) |
-
-### SMTP Outbound (Forwarding)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `SMTP_OUTBOUND_HOST` | `smtp.gmail.com` | Outbound SMTP host (use `haraka` in Docker) |
-| `SMTP_OUTBOUND_PORT` | `587` | Outbound SMTP port (use `2525` for Haraka) |
-| `SMTP_OUTBOUND_SECURE` | `false` | Use TLS (true for port 465) |
-| `SMTP_OUTBOUND_USER` | — | SMTP auth username (not needed with Haraka) |
-| `SMTP_OUTBOUND_PASS` | — | SMTP auth password (not needed with Haraka) |
-| `SMTP_FROM_ADDRESS` | `noreply@yourdomain.com` | System email from address |
-| `SMTP_FROM_NAME` | `Emask` | System email from name |
-
-### Authentication
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `JWT_EXPIRES_IN` | `7d` | JWT token expiry |
-| `ENABLE_API_DOCS` | `true` | Serve Swagger UI at `/api/docs` |
-| `SMTP_MAX_CLIENTS` | `50` | Max concurrent inbound SMTP connections |
-
-### Rate Limiting
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `RATE_LIMIT_WINDOW_MS` | `900000` | API rate limit window (15 min) |
-| `RATE_LIMIT_MAX_REQUESTS` | `100` | Max API requests per window |
-| `ALIAS_CREATION_LIMIT_PER_HOUR` | `10` | Max alias creations per hour per email |
-| `FORWARD_LIMIT_PER_MINUTE` | `30` | Max forwards per minute per alias |
-
-### Alias Configuration
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MAX_ALIASES_PER_EMAIL` | `10` | Max aliases per email (anonymous) |
-| `MAX_ALIASES_PER_USER` | `100` | Max aliases per registered user |
-| `ALIAS_LENGTH` | `8` | Random alias character length |
-| `ALLOW_CUSTOM_ALIASES` | `true` | Allow user-chosen alias names |
-| `MIN_CUSTOM_ALIAS_LENGTH` | `4` | Minimum custom alias length |
-| `MANAGEMENT_TOKEN_EXPIRY_DAYS` | `365` | Management token validity |
-
-### Verification
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `REQUIRE_EMAIL_VERIFICATION` | `true` | Require email verification before forwarding |
-| `VERIFICATION_TOKEN_EXPIRY_HOURS` | `24` | Verification token validity |
-| `VERIFICATION_RESEND_COOLDOWN` | `60` | Seconds between verification resends |
-
-### Logging & Cleanup
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOG` | `ALL` | Email log level: `NONE`, `PRIVATE`, `PUBLIC`, `ALL` |
-| `CLEANUP_INTERVAL_HOURS` | `1` | Hours between cleanup runs |
-| `LOG_RETENTION_DAYS` | `30` | Days to retain email logs |
-| `DELETE_INACTIVE_AFTER_DAYS` | `0` | Delete inactive aliases after N days (0 = disabled) |
-| `DELETE_EXPIRED_ALIASES` | `true` | Auto-delete expired aliases |
-
-### Spam Protection
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BLOCK_DISPOSABLE_EMAILS` | `false` | Block disposable email providers as alias destinations |
-
-### Docker-Specific
-
-| Variable | Description |
-|----------|-------------|
-| `DB_PASSWORD` | PostgreSQL password (used in Docker Compose) |
-| `PUBLIC_IP` | Server's public IPv4 (used by Haraka for SPF) |
-| `DOMAIN` | Domain for Caddy HTTPS |
-| `ACME_EMAIL` | Email for Let's Encrypt certificates |
-
-## Database Schema
-
-The database uses PostgreSQL with Prisma ORM. All destination emails are encrypted — the `destinationEmail` column contains AES-256-GCM ciphertext, not plaintext.
-
-### Models
-
-| Model | Key Fields | Notes |
-|-------|-----------|-------|
-| **Domain** | `domain` (unique), `isActive`, `isDefault`, `isPublic`, `aliasCount` | Available alias domains |
-| **User** | `email` (encrypted), `emailHash` (HMAC, unique), `password`, `isAdmin`, `isActive`, `maxAliases` | Registered user accounts; email stored encrypted |
-| **Alias** | `fullAddress` (unique), `destinationEmail` (encrypted), `destinationHash` (HMAC), `managementToken`, `forwardCount`, `disabledAt` | Core alias with encryption fields (`destinationIv`, `destinationSalt`, `destinationAuthTag`) |
-| **BlockedSender** | `aliasId` + `email` (unique pair), `isPattern` | Per-alias sender blocklist, supports glob patterns |
-| **EmailLog** | `fromEmail` (masked), `toAlias`, `status`, `processingTime`, `sizeBytes` | Email activity log, subject stored as null |
-| **VerificationToken** | `token` (unique), `email`, `type`, `expiresAt`, `usedAt` | Types: `email_verify`, `alias_verify`, `password_reset`, `management` |
-
-### Encrypted Fields on Alias
-
-```
-destinationEmail   → AES-256-GCM ciphertext (base64)
-destinationIv      → 16-byte IV (base64)
-destinationSalt    → 32-byte HKDF salt (base64)
-destinationAuthTag → 16-byte GCM auth tag (base64)
-isEncrypted        → Boolean flag
-destinationHash    → HMAC-SHA256 hash (hex)
-```
-
-## Auto-Cleanup
-
-A cleanup job runs automatically at a configurable interval (default: every hour):
-
-| Target | Condition | Default |
-|--------|-----------|---------|
-| Unverified aliases | Created > 72 hours ago | Always |
-| Disabled aliases | Disabled > 30 days ago | Always |
-| Expired aliases | Past `expiresAt` date | When `DELETE_EXPIRED_ALIASES=true` |
-| Expired tokens | Past `expiresAt` date | Always |
-| Old email logs | Older than retention period | `LOG_RETENTION_DAYS=30` |
-
-Manual cleanup can be triggered via `POST /api/v1/admin/cleanup` (admin only).
-
-## Development
-
-```bash
-npm run dev          # Dev server with ts-node-dev (auto-restart)
-npm run build        # Compile TypeScript to dist/
-npm start            # Run compiled dist/server.js
-npm test             # Run Jest tests
-npm run test:watch   # Run tests in watch mode
-npm run test:coverage # Tests with coverage report
-npm run typecheck    # Type-check without emitting
-npm run lint         # ESLint
-npm run lint:fix     # ESLint with auto-fix
-npm run db:generate  # Generate Prisma client
-npm run db:push      # Push schema to DB (no migration)
-npm run db:migrate   # Create/apply migration (dev)
-npm run db:migrate:prod # Apply migrations (production)
-npm run db:seed      # Seed database
-npm run db:studio    # Open Prisma Studio
-```
-
-### Project Structure
-
-```
-src/
-  server.ts              # Entry point, startup, cleanup jobs
-  app.ts                 # Express setup, middleware, security headers
-  config/swagger.ts      # OpenAPI/Swagger config
-  controllers/           # Business logic (alias, auth, domain, verify)
-  routes/                # Express routers (public, auth, alias, domain, admin)
-  services/              # Database, SMTP, email, Redis, domain, verification
-  middleware/            # Auth (JWT), error handler, validation
-  utils/                 # Encryption (AES-256-GCM), helpers, logger
-  types/index.ts         # TypeScript interfaces
-  __tests__/             # integration/, unit/, security/
-prisma/
-  schema.prisma          # 6 models: Domain, User, Alias, BlockedSender, EmailLog, VerificationToken
-  seed.ts                # DB seeder
-haraka/                  # Outbound SMTP relay config + DKIM keys
-scripts/                 # deploy, backup, restore, encryption migrations, key rotation
-public/                  # Static frontend (SPA)
-```
-
+<!-- LICENSE -->
 ## License
 
-MIT
+Distributed under the MIT License.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- CONTACT -->
+## Contact
+
+Project Link: [https://github.com/citizen-123/MakeAnon](https://github.com/citizen-123/MakeAnon)
+Live Service: [https://makeanon.info](https://makeanon.info)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- ACKNOWLEDGMENTS -->
+## Acknowledgments
+
+* [Best-README-Template](https://github.com/othneildrew/Best-README-Template)
+* [Haraka](https://haraka.github.io/)
+* [Nodemailer & smtp-server](https://nodemailer.com/)
+* [Caddy](https://caddyserver.com/)
+* [Prisma](https://www.prisma.io/)
+* [Shields.io](https://shields.io/)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- MARKDOWN LINKS & IMAGES -->
+[contributors-shield]: https://img.shields.io/github/contributors/citizen-123/MakeAnon.svg?style=for-the-badge
+[contributors-url]: https://github.com/citizen-123/MakeAnon/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/citizen-123/MakeAnon.svg?style=for-the-badge
+[forks-url]: https://github.com/citizen-123/MakeAnon/network/members
+[stars-shield]: https://img.shields.io/github/stars/citizen-123/MakeAnon.svg?style=for-the-badge
+[stars-url]: https://github.com/citizen-123/MakeAnon/stargazers
+[issues-shield]: https://img.shields.io/github/issues/citizen-123/MakeAnon.svg?style=for-the-badge
+[issues-url]: https://github.com/citizen-123/MakeAnon/issues
+[license-shield]: https://img.shields.io/github/license/citizen-123/MakeAnon.svg?style=for-the-badge
+[license-url]: https://github.com/citizen-123/MakeAnon/blob/main/package.json
+
+[Node.js-shield]: https://img.shields.io/badge/Node.js-20+-339933?style=for-the-badge&logo=node.js&logoColor=white
+[Node.js-url]: https://nodejs.org/
+[TypeScript-shield]: https://img.shields.io/badge/TypeScript-5.x-3178C6?style=for-the-badge&logo=typescript&logoColor=white
+[TypeScript-url]: https://www.typescriptlang.org/
+[Express-shield]: https://img.shields.io/badge/Express-5.x-000000?style=for-the-badge&logo=express&logoColor=white
+[Express-url]: https://expressjs.com/
+[Prisma-shield]: https://img.shields.io/badge/Prisma-7.x-2D3748?style=for-the-badge&logo=prisma&logoColor=white
+[Prisma-url]: https://www.prisma.io/
+[PostgreSQL-shield]: https://img.shields.io/badge/PostgreSQL-17-4169E1?style=for-the-badge&logo=postgresql&logoColor=white
+[PostgreSQL-url]: https://www.postgresql.org/
+[Redis-shield]: https://img.shields.io/badge/Redis-7-DC382D?style=for-the-badge&logo=redis&logoColor=white
+[Redis-url]: https://redis.io/
+[Docker-shield]: https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white
+[Docker-url]: https://www.docker.com/
+[Caddy-shield]: https://img.shields.io/badge/Caddy-2-1F88C0?style=for-the-badge&logo=caddy&logoColor=white
+[Caddy-url]: https://caddyserver.com/
