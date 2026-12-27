@@ -2,6 +2,8 @@
 
 Base URL prefix: `/api/v1`. OpenAPI UI is served at `/api/docs` (JSON at `/api/docs.json`) unless `ENABLE_API_DOCS=false`.
 
+![MakeAnon Swagger API Docs](../img/api-docs.png)
+
 ## Standard JSON envelopes
 
 Success:

@@ -40,6 +40,8 @@
 
 ## About
 
+![MakeAnon Create Alias screen](docs/img/create-alias.png)
+
 Give a site an alias like `shop@makeanon.info` instead of your real email. MakeAnon receives the mail on port 25 and decrypts your destination in memory. Haraka then signs it with DKIM and forwards it on.
 
 - Public aliases work without an account and use a 48-hex-char management token.

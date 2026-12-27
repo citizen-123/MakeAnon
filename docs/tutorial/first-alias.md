@@ -23,6 +23,8 @@ Pick a domain `id` from `data[]` (or omit `domainId` to use the default domain).
 
 ## 2. Create a public alias
 
+![Create New Alias form](../img/create-alias.png)
+
 ```sh
 RESPONSE=$(curl -s -X POST "$BASE_URL/api/v1/alias" \
   -H "Content-Type: application/json" \
@@ -38,7 +40,9 @@ Save `managementToken`. MakeAnon cannot recover it if lost. At this point `email
 
 Open your inbox at `$DEST_EMAIL`, find the verification email from MakeAnon, and click the verification link (`GET /api/v1/verify/:token`).
 
-Confirm the alias is now active:
+Confirm the alias is now active (you can also paste your token in the web UI under **Manage**):
+
+![Manage Your Aliases screen](../img/manage-alias.png)
 
 ```sh
 curl -s "$BASE_URL/api/v1/manage/$TOKEN" | jq '{fullAddress: .data.fullAddress, emailVerified: .data.emailVerified, isActive: .data.isActive}'

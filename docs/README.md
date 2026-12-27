@@ -39,3 +39,5 @@ MakeAnon is a privacy-focused email masking and forwarding service. This documen
 ---
 
 *Interactive OpenAPI docs are served live at [`/api/docs`](https://makeanon.info/api/docs) (JSON at [`/api/docs.json`](https://makeanon.info/api/docs.json)).*
+
+![MakeAnon Service Statistics](img/stats.png)
