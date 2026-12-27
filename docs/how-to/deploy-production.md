@@ -51,9 +51,9 @@ Roll back to the latest (or a specific) release ID:
 
 ```sh
 ./scripts/rollback.sh latest
-./scripts/rollback.sh 20261227_023420_da98104
+./scripts/rollback.sh <release-id>
 ```
 
 ## Notes on TLS certificates
 
-`certsync` copies Caddy's Let's Encrypt certificate for `${DOMAIN}` into the shared `smtp_certs` volume as `/certs/smtp.crt` and `/certs/smtp.key`. If an older `.env.docker` overrides `SMTP_TLS_KEY_PATH` or `SMTP_TLS_CERT_PATH` to `/certs/makeanon.info.*`, update it to `/certs/smtp.*` (or remove the override).
+`certsync` copies Caddy's Let's Encrypt certificate for `${DOMAIN}` into the shared `smtp_certs` volume as `/certs/smtp.crt` and `/certs/smtp.key`. If an older `.env.docker` overrides `SMTP_TLS_KEY_PATH` or `SMTP_TLS_CERT_PATH` to a domain-specific filename, update it to `/certs/smtp.*` (or remove the override).

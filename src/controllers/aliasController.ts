@@ -83,10 +83,24 @@ function disabledAtTransition(wasActive: boolean, isActive: boolean | undefined)
   return undefined;
 }
 
+interface EncryptedAliasFields {
+  id: string;
+  destinationEmail: string;
+  destinationIv: string | null;
+  destinationSalt: string | null;
+  destinationAuthTag: string | null;
+  destinationHash: string | null;
+  isEncrypted: boolean;
+}
+
 /**
  * Strip encryption fields and decrypt destination email for API response
  */
-function decryptAliasForResponse(alias: any): any {
+function decryptAliasForResponse<T extends EncryptedAliasFields>(
+  alias: T
+): Omit<T, 'destinationIv' | 'destinationSalt' | 'destinationAuthTag' | 'isEncrypted' | 'destinationHash'> & {
+  destinationEmail: string;
+} {
   const destinationEmail = decryptStoredEmail(
     {
       ciphertext: alias.destinationEmail,
@@ -98,7 +112,7 @@ function decryptAliasForResponse(alias: any): any {
     alias.id
   );
 
-  const { destinationIv, destinationSalt, destinationAuthTag, isEncrypted, destinationHash, ...safeAlias } = alias;
+  const { destinationIv: _iv, destinationSalt: _salt, destinationAuthTag: _tag, isEncrypted: _enc, destinationHash: _hash, ...safeAlias } = alias;
   return { ...safeAlias, destinationEmail };
 }
 

@@ -58,4 +58,3 @@ Current global coverage thresholds (`jest.config.js`):
 | `docker-entrypoint.sh` | Wait for PostgreSQL, run `prisma db push` (without `--accept-data-loss`), exec server |
 | `migrate-encrypt-emails.ts` | One-time migration for unencrypted alias destinations |
 | `migrate-encrypt-user-emails.ts` | One-time migration for unencrypted user emails |
-| `migrate-to-docker.sh` | Helper for moving a host deployment into Docker Compose |

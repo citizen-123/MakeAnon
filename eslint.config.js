@@ -59,7 +59,7 @@ module.exports = [
 
   // Tests: relax rules that are noisy for mocks/fixtures.
   {
-    files: ['src/__tests__/**/*.ts', 'src/__mocks__/**/*.ts', '**/*.test.ts', '**/*.spec.ts'],
+    files: ['src/__tests__/**/*.ts', '**/*.test.ts', '**/*.spec.ts'],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },
