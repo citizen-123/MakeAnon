@@ -126,7 +126,10 @@ a:hover {
 }
 
 .logo-icon {
-    font-size: 1.5rem;
+    width: 1.75rem;
+    height: 1.75rem;
+    display: block;
+    flex-shrink: 0;
 }
 
 .nav {

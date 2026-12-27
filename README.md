@@ -9,7 +9,7 @@
 <br />
 <div align="center">
   <a href="https://makeanon.info">
-    <img src="assets/logo.jpg" alt="MakeAnon Logo" width="80" height="80">
+    <img src="assets/logo.svg" alt="MakeAnon Logo" width="80" height="80">
   </a>
   <h3 align="center">MakeAnon</h3>
   <p align="center">
