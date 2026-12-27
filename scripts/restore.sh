@@ -23,6 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 PG_CONTAINER="${POSTGRES_CONTAINER:-makeanon-postgres}"
 APP_CONTAINER="${APP_CONTAINER:-makeanon-app}"
+RESTART_APP="${RESTART_APP:-true}"
 DB_USER="${DB_USER:-makeanon}"
 DB_NAME="${DB_NAME:-makeanon}"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
@@ -132,12 +133,16 @@ if ! echo "$swap_sql" | psql_admin >/dev/null; then
         psql_admin -c "ALTER DATABASE \"$OLD_DB\" RENAME TO \"$DB_NAME\";" || true
     fi
     cleanup_tmp_db
-    docker start "$APP_CONTAINER" >/dev/null || true
+    if [ "$RESTART_APP" = "true" ]; then
+        docker start "$APP_CONTAINER" >/dev/null || true
+    fi
     fail "Swap failed; original database restored to '$DB_NAME' (verify manually). Safety dump: $SAFETY_FILE"
 fi
 
-info "Starting application..."
-docker start "$APP_CONTAINER" >/dev/null
+if [ "$RESTART_APP" = "true" ]; then
+    info "Starting application..."
+    docker start "$APP_CONTAINER" >/dev/null
+fi
 
 ok "Restore complete!"
 echo ""

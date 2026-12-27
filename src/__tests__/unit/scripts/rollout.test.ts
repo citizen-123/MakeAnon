@@ -166,4 +166,42 @@ describe('rollout.sh & rollback.sh', () => {
     expect(log).toMatch(/docker tag makeanon-app:rollback-\S+ makeanon-app:latest/);
     expect(log).toContain('--force-recreate app haraka');
   });
+
+  it('passes RESTART_APP=false to restore.sh when rollback.sh runs with --restore-db', () => {
+    const { binDir } = makeStubBin(tmpDir, { healthOk: true });
+    const scriptsDir = path.join(tmpDir, 'scripts');
+    fs.mkdirSync(scriptsDir, { recursive: true });
+    fs.copyFileSync(ROLLBACK, path.join(scriptsDir, 'rollback.sh'));
+
+    const restoreLog = path.join(tmpDir, 'restore.log');
+    fs.writeFileSync(
+      path.join(scriptsDir, 'restore.sh'),
+      `#!/bin/bash\necho "RESTART_APP=\${RESTART_APP:-unset} $*" > "${restoreLog}"\n`,
+      { mode: 0o755 }
+    );
+
+    const backupFile = path.join(tmpDir, 'backup.sql.gz');
+    fs.writeFileSync(backupFile, 'stub');
+    fs.mkdirSync(releasesDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(releasesDir, 'latest.env'),
+      [
+        'RELEASE_ID="test-rel"',
+        'APP_ROLLBACK_IMAGE="makeanon-app:rollback-test"',
+        `BACKUP_FILE="${backupFile}"`,
+      ].join('\n')
+    );
+
+    execFileSync('bash', [path.join(scriptsDir, 'rollback.sh'), '--auto', '--restore-db'], {
+      env: {
+        ...process.env,
+        PATH: `${binDir}:${process.env.PATH}`,
+        ENV_FILE: envFile,
+        RELEASES_DIR: releasesDir,
+      },
+      stdio: 'pipe',
+    });
+
+    expect(fs.readFileSync(restoreLog, 'utf8').trim()).toBe(`RESTART_APP=false ${backupFile}`);
+  });
 });

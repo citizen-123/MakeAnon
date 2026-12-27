@@ -101,7 +101,7 @@ if [ "$RESTORE_DB" = true ]; then
     [ -n "${BACKUP_FILE:-}" ] && [ -f "$BACKUP_FILE" ] \
         || fail "Backup file not available for --restore-db: ${BACKUP_FILE:-none}"
     log "${YELLOW}Restoring pre-rollout database backup: $BACKUP_FILE${NC}"
-    "$SCRIPT_DIR/restore.sh" "$BACKUP_FILE"
+    RESTART_APP=false "$SCRIPT_DIR/restore.sh" "$BACKUP_FILE"
 fi
 
 cd "$PROJECT_DIR"
