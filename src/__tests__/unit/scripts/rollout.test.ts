@@ -92,7 +92,15 @@ describe('rollout.sh & rollback.sh', () => {
 
     expect(() =>
       execFileSync('bash', [ROLLOUT, '--dry-run', '--allow-dirty'], {
-        env: { ...process.env, ENV_FILE: badEnv, RELEASES_DIR: releasesDir },
+        env: {
+          ...process.env,
+          ENV_FILE: badEnv,
+          RELEASES_DIR: releasesDir,
+          DB_PASSWORD: '',
+          JWT_SECRET: '',
+          MASTER_ENCRYPTION_KEY: '',
+          PUBLIC_IP: '',
+        },
         stdio: 'pipe',
       })
     ).toThrow();
