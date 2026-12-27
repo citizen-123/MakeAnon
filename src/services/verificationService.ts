@@ -330,27 +330,9 @@ MakeAnon - Email Masking Service
   return result.success;
 }
 
-/**
- * Clean up expired tokens
- */
-export async function cleanupExpiredTokens(): Promise<number> {
-  try {
-    const result = await prisma.verificationToken.deleteMany({
-      where: {
-        expiresAt: { lt: new Date() },
-      },
-    });
-    return result.count;
-  } catch (error) {
-    logger.error('Failed to cleanup expired tokens:', error);
-    return 0;
-  }
-}
-
 export default {
   createVerificationToken,
   verifyToken,
   sendAliasVerificationEmail,
   sendManagementLinkEmail,
-  cleanupExpiredTokens,
 };

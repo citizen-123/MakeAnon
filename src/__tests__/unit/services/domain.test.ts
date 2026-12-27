@@ -19,6 +19,9 @@ jest.mock('../../../services/database', () => ({
       updateMany: jest.fn(),
       delete: jest.fn(),
     },
+    alias: {
+      count: jest.fn(),
+    },
     $connect: jest.fn(),
     $disconnect: jest.fn()
   }
@@ -27,7 +30,9 @@ jest.mock('../../../services/database', () => ({
 jest.mock('../../../services/redis', () => ({
   getCachedDomains: jest.fn<(...args: any[]) => any>().mockResolvedValue(null),
   cacheDomains: jest.fn(),
-  invalidateDomainsCache: jest.fn()
+  invalidateDomainsCache: jest.fn(),
+  cacheGet: jest.fn<(...args: any[]) => any>().mockResolvedValue(null),
+  cacheSet: jest.fn(),
 }));
 
 jest.mock('../../../utils/logger', () => ({
@@ -44,6 +49,7 @@ import prisma from '../../../services/database';
 import * as redis from '../../../services/redis';
 import {
   getActiveDomains,
+  getAllActiveDomainNames,
   getDomainById,
   getDomainByName,
   getDefaultDomain,
@@ -51,8 +57,7 @@ import {
   updateDomain,
   deleteDomain,
   toggleDomainStatus,
-  incrementDomainAliasCount,
-  decrementDomainAliasCount,
+  initializeDomainsFromEnv,
 } from '../../../services/domainService';
 
 describe('Domain Service', () => {
@@ -283,16 +288,17 @@ describe('Domain Service', () => {
   });
 
   describe('deleteDomain', () => {
-    it('should delete domain with no aliases', async () => {
+    it('should delete domain with no aliases (checks actual alias count)', async () => {
       (prisma.domain.findUnique as jest.Mock<(...args: any[]) => any>).mockResolvedValue({
         domain: 'example.com',
-        aliasCount: 0
       });
+      (prisma.alias.count as jest.Mock<(...args: any[]) => any>).mockResolvedValue(0);
       (prisma.domain.delete as jest.Mock<(...args: any[]) => any>).mockResolvedValue({});
 
       const result = await deleteDomain('1');
 
       expect(result).toBe(true);
+      expect(prisma.alias.count).toHaveBeenCalledWith({ where: { domainId: '1' } });
       expect(prisma.domain.delete).toHaveBeenCalled();
       expect(redis.invalidateDomainsCache).toHaveBeenCalled();
     });
@@ -300,8 +306,8 @@ describe('Domain Service', () => {
     it('should not delete domain with aliases', async () => {
       (prisma.domain.findUnique as jest.Mock<(...args: any[]) => any>).mockResolvedValue({
         domain: 'example.com',
-        aliasCount: 5
       });
+      (prisma.alias.count as jest.Mock<(...args: any[]) => any>).mockResolvedValue(5);
 
       const result = await deleteDomain('1');
 
@@ -362,31 +368,46 @@ describe('Domain Service', () => {
     });
   });
 
-  describe('incrementDomainAliasCount', () => {
-    it('should increment alias count', async () => {
-      (prisma.domain.update as jest.Mock<(...args: any[]) => any>).mockResolvedValue({});
+  describe('getAllActiveDomainNames', () => {
+    it('returns active public and private domain names and caches them', async () => {
+      (prisma.domain.findMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue([
+        { domain: 'MakeAnon.info' },
+        { domain: 'private.org' },
+      ]);
 
-      await incrementDomainAliasCount('domain-1');
+      const names = await getAllActiveDomainNames();
 
-      expect(prisma.domain.update).toHaveBeenCalledWith({
-        where: { id: 'domain-1' },
-        data: { aliasCount: { increment: 1 } }
-      });
-      expect(redis.invalidateDomainsCache).toHaveBeenCalled();
+      expect(names).toEqual(['makeanon.info', 'private.org']);
+      expect(redis.cacheSet).toHaveBeenCalledWith('domains:active:names', ['makeanon.info', 'private.org'], 300);
     });
   });
 
-  describe('decrementDomainAliasCount', () => {
-    it('should decrement alias count', async () => {
-      (prisma.domain.update as jest.Mock<(...args: any[]) => any>).mockResolvedValue({});
+  describe('initializeDomainsFromEnv', () => {
+    it('should skip empty entries from trailing commas or whitespace', async () => {
+      const original = process.env.EMAIL_DOMAINS;
+      process.env.EMAIL_DOMAINS = ' MakeAnon.info, , example.com, ';
+      (prisma.domain.findUnique as jest.Mock<(...args: any[]) => any>).mockResolvedValue(null);
+      (prisma.domain.updateMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 0 });
+      (prisma.domain.create as jest.Mock<(...args: any[]) => any>).mockImplementation(async (args: any) => args.data);
 
-      await decrementDomainAliasCount('domain-1');
+      try {
+        await initializeDomainsFromEnv();
+      } finally {
+        if (original === undefined) {
+          delete process.env.EMAIL_DOMAINS;
+        } else {
+          process.env.EMAIL_DOMAINS = original;
+        }
+      }
 
-      expect(prisma.domain.update).toHaveBeenCalledWith({
-        where: { id: 'domain-1' },
-        data: { aliasCount: { decrement: 1 } }
-      });
-      expect(redis.invalidateDomainsCache).toHaveBeenCalled();
+      expect(prisma.domain.findUnique).toHaveBeenCalledTimes(2);
+      expect(prisma.domain.create).toHaveBeenCalledTimes(2);
+      expect(prisma.domain.create).toHaveBeenNthCalledWith(1, expect.objectContaining({
+        data: expect.objectContaining({ domain: 'makeanon.info', isDefault: true, isPublic: true }),
+      }));
+      expect(prisma.domain.create).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        data: expect.objectContaining({ domain: 'example.com', isDefault: false, isPublic: true }),
+      }));
     });
   });
 });

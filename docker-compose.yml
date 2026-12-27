@@ -1,6 +1,7 @@
 services:
   # Main application
   app:
+    image: makeanon-app:${APP_IMAGE_TAG:-latest}
     env_file:
       - .env.docker
     build:
@@ -41,8 +42,8 @@ services:
       - REQUIRE_EMAIL_VERIFICATION=${REQUIRE_EMAIL_VERIFICATION:-true}
       # Inbound STARTTLS cert (synced from Caddy's Let's Encrypt cert by certsync)
       - SMTP_TLS_ENABLED=true
-      - SMTP_TLS_KEY_PATH=/certs/makeanon.info.key
-      - SMTP_TLS_CERT_PATH=/certs/makeanon.info.crt
+      - SMTP_TLS_KEY_PATH=/certs/smtp.key
+      - SMTP_TLS_CERT_PATH=/certs/smtp.crt
     volumes:
       - smtp_certs:/certs:ro
     depends_on:
@@ -106,6 +107,7 @@ services:
 
   # Haraka outbound SMTP relay with DKIM signing
   haraka:
+    image: makeanon-haraka:${HARAKA_IMAGE_TAG:-latest}
     build:
       context: ./haraka
       dockerfile: Dockerfile
@@ -142,12 +144,13 @@ services:
         src=/caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/$$CERT_DOMAIN
         while true; do
           if [ -f "$$src/$$CERT_DOMAIN.crt" ] && [ -f "$$src/$$CERT_DOMAIN.key" ]; then
-            install -m 644 -o 1001 -g 1001 "$$src/$$CERT_DOMAIN.crt" /certs/makeanon.info.crt
-            install -m 600 -o 1001 -g 1001 "$$src/$$CERT_DOMAIN.key" /certs/makeanon.info.key
+            install -m 644 -o 1001 -g 1001 "$$src/$$CERT_DOMAIN.crt" /certs/smtp.crt
+            install -m 600 -o 1001 -g 1001 "$$src/$$CERT_DOMAIN.key" /certs/smtp.key
+            sleep 21600
           else
-            echo "certsync: cert for $$CERT_DOMAIN not found yet"
+            echo "certsync: cert for $$CERT_DOMAIN not found yet, retrying in 30s"
+            sleep 30
           fi
-          sleep 21600
         done
     networks:
       - makeanon-network

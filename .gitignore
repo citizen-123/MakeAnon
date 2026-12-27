@@ -47,3 +47,4 @@ haraka/config/internalcmd_key
 tmp/
 temp/
 backups/
+.releases/

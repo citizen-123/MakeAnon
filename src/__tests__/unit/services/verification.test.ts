@@ -50,7 +50,6 @@ import {
   verifyToken,
   sendManagementLinkEmail,
   sendAliasVerificationEmail,
-  cleanupExpiredTokens,
 } from '../../../services/verificationService';
 import { hashEmail } from '../../../utils/encryption';
 
@@ -342,29 +341,6 @@ describe('Verification Service', () => {
       );
 
       expect(result).toBe(false);
-    });
-  });
-
-  describe('cleanupExpiredTokens', () => {
-    it('should delete expired tokens', async () => {
-      (prisma.verificationToken.deleteMany as jest.Mock<(...args: any[]) => any>).mockResolvedValue({ count: 5 });
-
-      const result = await cleanupExpiredTokens();
-
-      expect(result).toBe(5);
-      expect(prisma.verificationToken.deleteMany).toHaveBeenCalledWith({
-        where: {
-          expiresAt: { lt: expect.any(Date) }
-        }
-      });
-    });
-
-    it('should return 0 on error', async () => {
-      (prisma.verificationToken.deleteMany as jest.Mock<(...args: any[]) => any>).mockRejectedValue(new Error('DB Error'));
-
-      const result = await cleanupExpiredTokens();
-
-      expect(result).toBe(0);
     });
   });
 });

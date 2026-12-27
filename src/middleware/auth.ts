@@ -2,7 +2,7 @@ import { Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { AuthenticatedRequest, JwtPayload } from '../types';
 import prisma from '../services/database';
-import { decryptEmail, EncryptedData } from '../utils/encryption';
+import { decryptStoredEmail } from '../utils/encryption';
 import logger from '../utils/logger';
 
 if (!process.env.JWT_SECRET) {
@@ -100,16 +100,16 @@ export async function authenticate(
     }
 
     // Email and admin flag always come from the database, never from the token
-    let email = user.email;
-    if (user.isEmailEncrypted && user.emailIv && user.emailSalt && user.emailAuthTag) {
-      const encryptedData: EncryptedData = {
+    const email = decryptStoredEmail(
+      {
         ciphertext: user.email,
         iv: user.emailIv,
         salt: user.emailSalt,
         authTag: user.emailAuthTag,
-      };
-      email = decryptEmail(encryptedData, user.id);
-    }
+        isEncrypted: user.isEmailEncrypted,
+      },
+      user.id
+    );
 
     req.user = {
       id: user.id,
@@ -128,6 +128,24 @@ export async function authenticate(
 }
 
 /**
+ * Require admin privileges. Must run after `authenticate`.
+ */
+export function requireAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  if (!req.user?.isAdmin) {
+    res.status(403).json({
+      success: false,
+      error: 'Admin access required',
+    });
+    return;
+  }
+  next();
+}
+
+/**
  * Generate JWT token. Only the user id and token version are embedded.
  */
 export function generateToken(payload: { id: string; tokenVersion: number }): string {
@@ -139,15 +157,3 @@ export function generateToken(payload: { id: string; tokenVersion: number }): st
   } as jwt.SignOptions);
 }
 
-/**
- * Verify JWT token signature/expiry and payload shape.
- * Note: does NOT check tokenVersion against the database; use `authenticate` for that.
- */
-export function verifyToken(token: string): JwtPayload | null {
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
-    return isValidPayload(decoded) ? decoded : null;
-  } catch {
-    return null;
-  }
-}

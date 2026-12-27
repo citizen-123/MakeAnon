@@ -15,7 +15,7 @@ jest.mock('../../../services/database', () => ({
 }));
 
 import prisma from '../../../services/database';
-import { authenticate, generateToken, verifyToken } from '../../../middleware/auth';
+import { authenticate, requireAdmin, generateToken } from '../../../middleware/auth';
 import { AuthenticatedRequest } from '../../../types';
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
@@ -71,23 +71,6 @@ describe('generateToken', () => {
     expect(payload.tv).toBe(3);
     expect(payload).not.toHaveProperty('email');
     expect(payload).not.toHaveProperty('isAdmin');
-  });
-});
-
-describe('verifyToken', () => {
-  it('accepts a token from generateToken', () => {
-    const token = generateToken({ id: 'user-1', tokenVersion: 0 });
-    expect(verifyToken(token)).toMatchObject({ id: 'user-1', tv: 0 });
-  });
-
-  it('rejects tokens signed with another HMAC algorithm', () => {
-    const token = jwt.sign({ id: 'user-1', tv: 0 }, JWT_SECRET, { algorithm: 'HS512' });
-    expect(verifyToken(token)).toBeNull();
-  });
-
-  it('rejects tokens without a tv claim', () => {
-    const token = jwt.sign({ id: 'user-1', email: 'x@example.com' }, JWT_SECRET);
-    expect(verifyToken(token)).toBeNull();
   });
 });
 
@@ -156,5 +139,34 @@ describe('authenticate middleware', () => {
     const { res, next } = await run(undefined);
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('requireAdmin middleware', () => {
+  it('calls next for admin users', () => {
+    const req = { user: { id: 'admin-1', email: 'a@example.com', isAdmin: true } } as AuthenticatedRequest;
+    const res = mockRes();
+    const next = jest.fn() as unknown as NextFunction;
+
+    requireAdmin(req, res as unknown as Response, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('rejects non-admin and unauthenticated requests with 403', () => {
+    for (const req of [
+      { user: { id: 'user-1', email: 'u@example.com', isAdmin: false } },
+      {},
+    ] as AuthenticatedRequest[]) {
+      const res = mockRes();
+      const next = jest.fn() as unknown as NextFunction;
+
+      requireAdmin(req, res as unknown as Response, next);
+
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(403);
+      expect(res.body).toEqual({ success: false, error: 'Admin access required' });
+    }
   });
 });

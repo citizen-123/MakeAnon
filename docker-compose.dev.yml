@@ -1,0 +1,128 @@
+# Isolated local development & E2E testing stack.
+# Completely separate from production (own project name, network, volumes,
+# localhost-only ports, and Mailpit fake SMTP so no real email ever leaves).
+#
+# Usage:
+#   npm run dev:up     # build and start isolated dev stack
+#   npm run test:e2e   # run real E2E tests against the dev stack
+#   npm run dev:reset  # wipe dev DB + Redis and restart fresh
+#   npm run dev:down   # stop and remove dev containers
+
+name: makeanon-dev
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: makeanon-dev-app
+    ports:
+      - "127.0.0.1:3100:3000"   # HTTP API + Web UI
+      - "127.0.0.1:2526:2525"   # Inbound SMTP (unprivileged port inside container)
+    environment:
+      - NODE_ENV=development
+      - LOG_LEVEL=debug
+      - PORT=3000
+      - HOST=0.0.0.0
+      - DATABASE_URL=postgresql://makeanon_dev:dev_only_password@postgres:5432/makeanon_dev
+      - REDIS_URL=redis://redis:6379
+      - BASE_URL=http://127.0.0.1:3100
+      - CORS_ORIGIN=http://127.0.0.1:3100
+      # Deterministic DEV-ONLY keys (never used in production)
+      - JWT_SECRET=dev-only-jwt-secret-not-for-production-use-32chars
+      - MASTER_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - EMAIL_DOMAINS=dev.makeanon.local,alt.makeanon.local
+      # Inbound SMTP
+      - SMTP_PORT=2525
+      - SMTP_HOST=0.0.0.0
+      - SMTP_ENABLED=true
+      - SMTP_TLS_ENABLED=false
+      - MIN_PROCESSING_MS=0
+      # Outbound SMTP routed to Mailpit (no real email can leave the machine)
+      - SMTP_OUTBOUND_HOST=mailpit
+      - SMTP_OUTBOUND_PORT=1025
+      - SMTP_OUTBOUND_SECURE=false
+      - SMTP_FROM_ADDRESS=noreply@dev.makeanon.local
+      - SMTP_FROM_NAME=MakeAnon Dev
+      # Verification & generous dev rate limits for E2E runs
+      - REQUIRE_EMAIL_VERIFICATION=true
+      - VERIFICATION_RESEND_COOLDOWN=1
+      - RATE_LIMIT_MAX_REQUESTS=1000
+      - ALIAS_CREATION_LIMIT_PER_HOUR=100
+      - ALIAS_CREATION_LIMIT_PER_IP_PER_HOUR=200
+      - FORWARD_LIMIT_PER_MINUTE=100
+      - ENABLE_API_DOCS=true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    networks:
+      - makeanon-dev-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/api/v1/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: makeanon-dev-postgres
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      - POSTGRES_USER=makeanon_dev
+      - POSTGRES_PASSWORD=dev_only_password
+      - POSTGRES_DB=makeanon_dev
+    volumes:
+      - dev_postgres_data:/var/lib/postgresql/data
+    networks:
+      - makeanon-dev-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U makeanon_dev -d makeanon_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: makeanon-dev-redis
+    ports:
+      - "127.0.0.1:6380:6379"
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru
+    volumes:
+      - dev_redis_data:/data
+    networks:
+      - makeanon-dev-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Captures all outbound mail locally (SMTP :1025 internal, Web UI + JSON API :8025)
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: makeanon-dev-mailpit
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks:
+      - makeanon-dev-network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  dev_postgres_data:
+    driver: local
+  dev_redis_data:
+    driver: local
+
+networks:
+  makeanon-dev-network:
+    driver: bridge

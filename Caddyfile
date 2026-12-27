@@ -31,7 +31,7 @@ makeanon.info {
     }
 }
 
-# API subdomain - api.makeanon.info
+# API subdomain - api.makeanon.info (CORS is enforced by the Express app via CORS_ORIGIN)
 api.makeanon.info {
     # Reverse proxy to the Node.js application
     reverse_proxy localhost:3000
@@ -39,21 +39,12 @@ api.makeanon.info {
     # Enable compression
     encode gzip zstd
 
-    # CORS headers for API
+    # Security headers
     header {
-        Access-Control-Allow-Origin "*"
-        Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
-        Access-Control-Allow-Headers "Authorization, Content-Type"
-        Access-Control-Max-Age "86400"
-        # Security headers
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
         X-Content-Type-Options "nosniff"
         -Server
     }
-
-    # Handle preflight OPTIONS requests
-    @options method OPTIONS
-    respond @options 204
 
     # Logging
     log {

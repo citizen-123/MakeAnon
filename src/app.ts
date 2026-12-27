@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import { lazyLimiter } from './middleware/rateLimiter';
 import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import routes from './routes';
@@ -25,15 +25,13 @@ app.use(cors({
 }));
 
 // Rate limiting
-const limiter = rateLimit({
+const limiter = lazyLimiter('rl:global:', {
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '900000'), // 15 minutes
   max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '100'),
   message: {
     success: false,
     error: 'Too many requests, please try again later.',
   },
-  standardHeaders: true,
-  legacyHeaders: false,
   // Only API traffic counts; static assets / SPA shell are not limited
   skip: (req) => !req.path.startsWith('/api/'),
 });

@@ -1,3 +1,4 @@
+import path from 'path';
 import swaggerJsdoc from 'swagger-jsdoc';
 
 const options: swaggerJsdoc.Options = {
@@ -72,7 +73,10 @@ Aliases are managed using a management token provided when the alias is created.
       { name: 'Domains', description: 'Available email domains' },
     ],
   },
-  apis: ['./src/routes/*.ts', './src/config/swagger-paths.ts'],
+  apis: [
+    path.join(__dirname, '../routes/*.{ts,js}'),
+    path.join(__dirname, 'swagger-paths.{ts,js}'),
+  ],
 };
 
 export const swaggerSpec = swaggerJsdoc(options);

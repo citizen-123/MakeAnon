@@ -55,7 +55,6 @@ model User {
   aliases       Alias[]
   emailLogs     EmailLog[]
 
-  @@index([emailHash])
   @@map("users")
 }
 
@@ -73,7 +72,6 @@ model VerificationToken {
   createdAt   DateTime @default(now())
 
   @@index([email])
-  @@index([token])
   @@index([expiresAt])
   @@map("verification_tokens")
 }
@@ -136,11 +134,9 @@ model Alias {
   @@unique([alias, domainId])
   @@index([destinationHash])
   @@index([userId])
-  @@index([alias])
   @@index([domainId])
   @@index([isActive])
   @@index([expiresAt])
-  @@index([managementToken])
   @@map("aliases")
 }
 
@@ -158,7 +154,6 @@ model BlockedSender {
   createdAt DateTime @default(now())
 
   @@unique([aliasId, email])
-  @@index([aliasId])
   @@map("blocked_senders")
 }
 

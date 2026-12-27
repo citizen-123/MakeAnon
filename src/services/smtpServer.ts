@@ -4,10 +4,11 @@ import crypto from 'crypto';
 import { SMTPServer, SMTPServerDataStream, SMTPServerSession, SMTPServerAddress } from 'smtp-server';
 import { simpleParser, ParsedMail } from 'mailparser';
 import prisma from './database';
+import { getAllActiveDomainNames } from './domainService';
 import { forwardEmail, scrubEmailAddresses } from './emailService';
 import { checkRateLimit, getCachedAlias, cacheAlias, isDeliveryRecorded, recordDelivery } from './redis';
-import { parseAliasEmail, parseEmailAddress, isReplyAddress, getEmailDomains } from '../utils/helpers';
-import { decryptEmail, EncryptedData } from '../utils/encryption';
+import { parseEmailAddress } from '../utils/helpers';
+import { decryptStoredEmail } from '../utils/encryption';
 import logger from '../utils/logger';
 
 let smtpServer: SMTPServer | null = null;
@@ -15,6 +16,9 @@ let tlsReloadTimer: NodeJS.Timeout | null = null;
 
 const MAX_EMAIL_SIZE = parseInt(process.env.MAX_EMAIL_SIZE_BYTES || '26214400'); // 25MB
 const MAX_CLIENTS = parseInt(process.env.SMTP_MAX_CLIENTS || '50');
+// Caps raw bytes buffered concurrently across active DATA handlers (simpleParser holds a second copy)
+const MAX_IN_FLIGHT_BYTES = parseInt(process.env.SMTP_MAX_IN_FLIGHT_BYTES || String(100 * 1024 * 1024), 10); // 100MB
+let inFlightBytes = 0;
 const SOCKET_TIMEOUT_MS = 60 * 1000;
 const TLS_RELOAD_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
@@ -92,20 +96,54 @@ interface AliasWithUser {
 }
 
 /**
+ * Split a recipient address into local part and domain without coupling to env domains.
+ */
+function splitRecipient(address: string): { alias: string; domain: string } | null {
+  const parts = address.toLowerCase().split('@');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  return { alias: parts[0], domain: parts[1] };
+}
+
+function isReplyAlias(alias: string): boolean {
+  return alias.startsWith('r') && alias.length === 21;
+}
+
+/**
+ * Validate an SMTP RCPT TO recipient against active domains in the database.
+ */
+export async function validateRecipient(address: string): Promise<void> {
+  const parsed = splitRecipient(address);
+  if (!parsed) {
+    logger.debug(`Rejected: invalid recipient ${address}`);
+    throw new SmtpResponseError(550, '5.1.1 Invalid recipient address');
+  }
+
+  const activeDomains = await getAllActiveDomainNames();
+  if (!activeDomains.includes(parsed.domain)) {
+    logger.debug(`Rejected: unknown domain ${parsed.domain}`);
+    throw new SmtpResponseError(550, '5.1.2 Unknown domain');
+  }
+
+  if (isReplyAlias(parsed.alias)) {
+    logger.debug('Rejected: reply address');
+    throw new SmtpResponseError(550, '5.7.1 Replies are not supported');
+  }
+}
+
+/**
  * Decrypt alias destination email if encrypted
  */
 function getDestinationEmail(alias: AliasWithUser): string {
-  if (alias.isEncrypted && alias.destinationIv && alias.destinationSalt && alias.destinationAuthTag) {
-    const encryptedData: EncryptedData = {
+  return decryptStoredEmail(
+    {
       ciphertext: alias.destinationEmail,
       iv: alias.destinationIv,
       salt: alias.destinationSalt,
       authTag: alias.destinationAuthTag,
-    };
-    return decryptEmail(encryptedData, alias.id);
-  }
-  // Legacy unencrypted email
-  return alias.destinationEmail;
+      isEncrypted: alias.isEncrypted,
+    },
+    alias.id
+  );
 }
 
 const ALIAS_SELECT = {
@@ -143,11 +181,11 @@ async function lookupAlias(aliasName: string, domainName: string): Promise<Alias
   const cached = await getCachedAlias<AliasWithUser>(cacheKey);
   if (cached) return cached;
 
-  // Look up in database
+  // Look up in database (only active domains)
   const alias = await prisma.alias.findFirst({
     where: {
       alias: aliasName,
-      domain: { domain: domainName },
+      domain: { domain: domainName, isActive: true },
     },
     select: ALIAS_SELECT,
   });
@@ -235,48 +273,103 @@ export function isSenderBlocked(
 
 /**
  * Read the message stream into memory, discarding data once the size limit
- * is exceeded (the stream is still drained so the SMTP session can respond).
+ * or global in-flight byte budget is exceeded (the stream is still drained
+ * so the SMTP session can respond).
  */
-function readMessage(stream: SMTPServerDataStream): Promise<{ raw: Buffer; sizeExceeded: boolean }> {
+function readMessage(
+  stream: SMTPServerDataStream
+): Promise<{ raw: Buffer; rawHash: string; sizeExceeded: boolean; budgetExceeded: boolean; reserved: number }> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
+    const hash = crypto.createHash('sha256');
     let size = 0;
+    let reserved = 0;
     let exceeded = false;
+    let budgetExceeded = false;
+    let settled = false;
+
+    const release = () => {
+      if (reserved > 0) {
+        inFlightBytes -= reserved;
+        reserved = 0;
+      }
+    };
 
     stream.on('data', (chunk: Buffer) => {
-      if (exceeded) return;
+      if (exceeded || budgetExceeded) return;
       size += chunk.length;
       if (stream.sizeExceeded || size > MAX_EMAIL_SIZE) {
         exceeded = true;
+        release();
         chunks.length = 0;
         return;
       }
+      if (inFlightBytes + chunk.length > MAX_IN_FLIGHT_BYTES) {
+        budgetExceeded = true;
+        release();
+        chunks.length = 0;
+        return;
+      }
+      inFlightBytes += chunk.length;
+      reserved += chunk.length;
+      hash.update(chunk);
       chunks.push(chunk);
     });
     stream.once('end', () => {
+      settled = true;
       const sizeExceeded = exceeded || stream.sizeExceeded;
-      resolve({ raw: sizeExceeded ? Buffer.alloc(0) : Buffer.concat(chunks), sizeExceeded });
+      if (sizeExceeded || budgetExceeded) {
+        release();
+        resolve({
+          raw: Buffer.alloc(0),
+          rawHash: '',
+          sizeExceeded,
+          budgetExceeded: !sizeExceeded && budgetExceeded,
+          reserved: 0,
+        });
+        return;
+      }
+      resolve({
+        raw: Buffer.concat(chunks),
+        rawHash: hash.digest('hex'),
+        sizeExceeded: false,
+        budgetExceeded: false,
+        reserved,
+      });
     });
-    stream.once('error', reject);
+    stream.once('error', (err) => {
+      settled = true;
+      release();
+      reject(err);
+    });
+    stream.once('close', () => {
+      if (!settled) release();
+    });
   });
 }
 
 /**
  * Process incoming email.
  * Resolves when the message may be acknowledged with 250; rejects with an
- * SmtpResponseError (451 temporary / 552 too large) otherwise.
+ * SmtpResponseError (451 temporary / 452 memory budget / 552 too large) otherwise.
  */
 export async function processEmail(
   session: SMTPServerSession,
   stream: SMTPServerDataStream
 ): Promise<void> {
   const startTime = Date.now();
+  let reservedBytes = 0;
 
   try {
-    const { raw, sizeExceeded } = await readMessage(stream);
+    const { raw, rawHash, sizeExceeded, budgetExceeded, reserved } = await readMessage(stream);
+    reservedBytes = reserved;
     if (sizeExceeded) {
       logger.warn('Rejected message exceeding maximum size');
       throw new SmtpResponseError(552, '5.3.4 Message size exceeds fixed maximum message size');
+    }
+    if (budgetExceeded) {
+      logger.warn('Rejected message: inbound SMTP memory budget exceeded');
+      throw new SmtpResponseError(452, '4.3.1 Insufficient system storage, try again later');
     }
 
     // Parse the email
@@ -296,14 +389,14 @@ export async function processEmail(
 
     // Identifies this exact message for retry de-duplication. The body hash is
     // included so a foreign message reusing a Message-ID cannot suppress delivery.
-    const messageFingerprint = `${parsed.messageId || ''}\n${crypto.createHash('sha256').update(raw).digest('hex')}`;
+    const messageFingerprint = `${parsed.messageId || ''}\n${rawHash}`;
     let forwardFailed = false;
 
     logger.info(`Received email from ${maskEmail(fromAddress)} to ${recipients.join(', ')}`);
 
     for (const recipientAddress of recipients) {
       // Parse the recipient address
-      const parsedRecipient = parseAliasEmail(recipientAddress);
+      const parsedRecipient = splitRecipient(recipientAddress);
 
       if (!parsedRecipient) {
         logger.warn(`Invalid alias format: ${recipientAddress}`);
@@ -313,7 +406,7 @@ export async function processEmail(
       const { alias: aliasName, domain: domainName } = parsedRecipient;
 
       // Reply addresses are rejected at RCPT TO; never forward them
-      if (isReplyAddress(recipientAddress)) {
+      if (isReplyAlias(aliasName)) {
         continue;
       }
 
@@ -322,7 +415,6 @@ export async function processEmail(
 
       if (!alias) {
         logger.warn(`Alias not found: ${aliasName}@${domainName}`);
-        await logEmail(null, null, fromAddress, recipientAddress, parsed.subject || null, 'failed', null, 'Alias not found', Date.now() - startTime);
         continue;
       }
 
@@ -330,20 +422,23 @@ export async function processEmail(
       const blockReason = getAliasBlockReason(alias);
       if (blockReason) {
         logger.info(`Not forwarding to ${alias.fullAddress}: ${blockReason}`);
-        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, parsed.subject || null, 'blocked', alias.isPrivate, blockReason, Date.now() - startTime);
+        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, 'blocked', alias.isPrivate, blockReason, Date.now() - startTime);
         continue;
       }
 
       // Check if sender (envelope or From header) is blocked
       if (isSenderBlocked(senderAddresses, alias.blockedSenders)) {
         logger.info(`Sender blocked for ${alias.fullAddress}: ${maskEmail(fromAddress)}`);
-        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, parsed.subject || null, 'blocked', alias.isPrivate, 'Sender is blocked', Date.now() - startTime);
+        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, 'blocked', alias.isPrivate, 'Sender is blocked', Date.now() - startTime);
 
-        // Update blocked count
-        await prisma.alias.update({
-          where: { id: alias.id },
-          data: { blockedCount: { increment: 1 } },
-        });
+        try {
+          await prisma.alias.update({
+            where: { id: alias.id },
+            data: { blockedCount: { increment: 1 } },
+          });
+        } catch (err) {
+          logger.warn(`Failed to increment blockedCount for ${alias.fullAddress}:`, err);
+        }
 
         continue;
       }
@@ -359,14 +454,14 @@ export async function processEmail(
       const rateLimit = await checkRateLimit(`forward:${alias.id}`, FORWARD_LIMIT_PER_MINUTE, 60);
       if (!rateLimit.allowed) {
         logger.warn(`Rate limit exceeded for alias: ${alias.fullAddress}`);
-        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, parsed.subject || null, 'blocked', alias.isPrivate, 'Rate limit exceeded', Date.now() - startTime);
+        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, 'blocked', alias.isPrivate, 'Rate limit exceeded', Date.now() - startTime);
         continue;
       }
 
       // Decrypt destination email for forwarding
       const destinationEmail = getDestinationEmail(alias);
 
-      // Forward the email
+      // Forward the email (including attachments)
       const result = await forwardEmail(
         {
           from: parsed.from?.text || fromAddress,
@@ -375,10 +470,16 @@ export async function processEmail(
           text: parsed.text || undefined,
           html: parsed.html || undefined,
           messageId: parsed.messageId,
+          attachments: parsed.attachments?.map((att) => ({
+            filename: att.filename || 'attachment',
+            contentType: att.contentType,
+            size: att.size,
+            content: att.content,
+            ...(att.cid && { cid: att.cid }),
+          })),
         },
         destinationEmail,
-        alias.fullAddress,
-        alias.replyEnabled ? alias.replyPrefix : null
+        alias.fullAddress
       );
 
       const processingTime = Date.now() - startTime;
@@ -386,16 +487,20 @@ export async function processEmail(
       if (result.success) {
         await recordDelivery(deliveryId);
 
-        // Update alias statistics
-        await prisma.alias.update({
-          where: { id: alias.id },
-          data: {
-            forwardCount: { increment: 1 },
-            lastForwardAt: new Date(),
-          },
-        });
+        // Stats update must not fail an already-delivered message into a 451 retry
+        try {
+          await prisma.alias.update({
+            where: { id: alias.id },
+            data: {
+              forwardCount: { increment: 1 },
+              lastForwardAt: new Date(),
+            },
+          });
+        } catch (err) {
+          logger.warn(`Failed to update forward stats for ${alias.fullAddress}:`, err);
+        }
 
-        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, parsed.subject || null, 'forwarded', alias.isPrivate, undefined, processingTime, result.messageId);
+        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, 'forwarded', alias.isPrivate, undefined, processingTime, result.messageId);
 
         // Log without exposing the real email
         logger.info(`Email forwarded: ${alias.fullAddress} -> [encrypted] (${processingTime}ms)`);
@@ -403,7 +508,7 @@ export async function processEmail(
         forwardFailed = true;
         const safeError = scrubEmailAddresses(result.error || 'Unknown error');
 
-        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, parsed.subject || null, 'failed', alias.isPrivate, safeError, processingTime);
+        await logEmail(alias.id, alias.userId, fromAddress, recipientAddress, 'failed', alias.isPrivate, safeError, processingTime);
 
         logger.error(`Failed to forward email for ${alias.fullAddress}: ${safeError}`);
       }
@@ -420,6 +525,7 @@ export async function processEmail(
     logger.error(`Error processing email: ${message}`);
     throw new SmtpResponseError(451, '4.3.0 Temporary processing failure, try again later');
   } finally {
+    inFlightBytes -= reservedBytes;
     // Enforce minimum processing time to prevent timing-based alias enumeration
     const elapsed = Date.now() - startTime;
     if (elapsed < MIN_PROCESSING_MS) {
@@ -436,7 +542,6 @@ async function logEmail(
   userId: string | null,
   fromEmail: string,
   toAlias: string,
-  subject: string | null,
   status: string,
   isPrivate: boolean | null,
   error?: string,
@@ -522,7 +627,6 @@ export function refreshTlsCredentials(
 export function startSmtpServer(): SMTPServer {
   const port = parseInt(process.env.SMTP_PORT || '25');
   const host = process.env.SMTP_HOST || '0.0.0.0';
-  const domains = getEmailDomains();
 
   let tlsCredentials = loadTlsCredentials();
   if (!tlsCredentials) {
@@ -542,28 +646,17 @@ export function startSmtpServer(): SMTPServer {
     maxClients: MAX_CLIENTS,
     socketTimeout: SOCKET_TIMEOUT_MS,
 
-    // Accept emails for our domains
-    onRcptTo(address, session, callback) {
-      const parsed = parseAliasEmail(address.address);
-      if (!parsed) {
-        logger.debug(`Rejected: invalid recipient ${address.address}`);
-        callback(new Error('Invalid recipient address'));
-        return;
-      }
-
-      if (!domains.includes(parsed.domain)) {
-        logger.debug(`Rejected: unknown domain ${parsed.domain}`);
-        callback(new Error('Unknown domain'));
-        return;
-      }
-
-      if (isReplyAddress(address.address)) {
-        logger.debug('Rejected: reply address');
-        callback(new SmtpResponseError(550, '5.7.1 Replies are not supported'));
-        return;
-      }
-
-      callback();
+    // Accept emails for active domains in the database
+    onRcptTo(address, _session, callback) {
+      validateRecipient(address.address)
+        .then(() => callback())
+        .catch((error) => {
+          callback(
+            error instanceof SmtpResponseError
+              ? error
+              : new SmtpResponseError(451, '4.3.0 Temporary recipient lookup failure, try again later')
+          );
+        });
     },
 
     // Process the email data
@@ -595,18 +688,25 @@ export function startSmtpServer(): SMTPServer {
     banner: 'ESMTP',
   });
 
-  // Periodically pick up renewed certificates
+  // Pick up renewed certs (poll quickly until the first cert appears after a fresh deploy)
   if (process.env.SMTP_TLS_KEY_PATH && process.env.SMTP_TLS_CERT_PATH) {
     const server = smtpServer;
-    tlsReloadTimer = setInterval(() => {
-      tlsCredentials = refreshTlsCredentials(server, tlsCredentials);
-    }, TLS_RELOAD_INTERVAL_MS);
-    tlsReloadTimer.unref();
+    const scheduleReload = () => {
+      const delay = tlsCredentials ? TLS_RELOAD_INTERVAL_MS : 60 * 1000;
+      tlsReloadTimer = setTimeout(() => {
+        tlsCredentials = refreshTlsCredentials(server, tlsCredentials);
+        scheduleReload();
+      }, delay);
+      tlsReloadTimer.unref();
+    };
+    scheduleReload();
   }
 
   smtpServer.listen(port, host, () => {
     logger.info(`SMTP server listening on ${host}:${port}`);
-    logger.info(`Accepting mail for domains: ${domains.join(', ')}`);
+    getAllActiveDomainNames()
+      .then((domains) => logger.info(`Accepting mail for domains: ${domains.join(', ') || '(none)'}`))
+      .catch((error) => logger.warn('Failed to load active domains for startup log:', error));
   });
 
   smtpServer.on('error', (error: Error) => {
@@ -621,7 +721,7 @@ export function startSmtpServer(): SMTPServer {
  */
 export function stopSmtpServer(): Promise<void> {
   if (tlsReloadTimer) {
-    clearInterval(tlsReloadTimer);
+    clearTimeout(tlsReloadTimer);
     tlsReloadTimer = null;
   }
 

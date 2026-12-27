@@ -83,8 +83,7 @@ function getFromAddress(): string {
 export async function forwardEmail(
   originalMessage: EmailMessage,
   realEmail: string,
-  aliasAddress: string,
-  replyPrefix?: string | null
+  aliasAddress: string
 ): Promise<ForwardResult> {
   const startTime = Date.now();
 
@@ -96,12 +95,7 @@ export async function forwardEmail(
       ? `[via ${aliasAddress}] ${originalMessage.subject}`
       : `[via ${aliasAddress}] (no subject)`;
 
-    // Create reply-to address if reply is enabled
-    let replyToAddress = originalMessage.from;
-    if (replyPrefix) {
-      const domain = aliasAddress.split('@')[1];
-      replyToAddress = `${replyPrefix}@${domain}`;
-    }
+    const replyToAddress = originalMessage.from;
 
     // Create header showing original sender
     const headerText = `
@@ -123,15 +117,28 @@ Subject: ${originalMessage.subject || '(no subject)'}
 <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 16px 0;"/>
 `;
 
+    const bodyTag = /<body(?:\s[^>]*)?>/i;
+    const html = originalMessage.html
+      ? bodyTag.test(originalMessage.html)
+        ? originalMessage.html.replace(bodyTag, (match) => match + headerHtml)
+        : headerHtml + originalMessage.html
+      : undefined;
+
     const mailOptions: SendMailOptions = {
       from: getFromAddress(),
       to: realEmail,
       subject: forwardedSubject,
       text: headerText + (originalMessage.text || ''),
-      html: originalMessage.html
-        ? headerHtml + originalMessage.html
-        : undefined,
+      html,
       replyTo: replyToAddress,
+      ...(originalMessage.attachments?.length && {
+        attachments: originalMessage.attachments.map((att) => ({
+          filename: att.filename,
+          content: att.content,
+          contentType: att.contentType,
+          ...(att.cid && { cid: att.cid }),
+        })),
+      }),
     };
 
     const result = await transport.sendMail(mailOptions);
@@ -152,47 +159,6 @@ Subject: ${originalMessage.subject || '(no subject)'}
       success: false,
       error: errorMessage,
       processingTime: Date.now() - startTime,
-    };
-  }
-}
-
-/**
- * Send a reply email through an alias
- */
-export async function sendReplyEmail(
-  originalSender: string,
-  aliasAddress: string,
-  subject: string,
-  text?: string,
-  html?: string
-): Promise<ForwardResult> {
-  try {
-    const transport = getTransporter();
-
-    // Send from the alias address to the original sender
-    const mailOptions: SendMailOptions = {
-      from: aliasAddress,
-      to: originalSender,
-      subject,
-      text,
-      html,
-    };
-
-    const result = await transport.sendMail(mailOptions);
-
-    logger.info(`Reply sent via ${aliasAddress}`);
-
-    return {
-      success: true,
-      messageId: result.messageId,
-    };
-  } catch (error) {
-    const errorMessage = safeErrorMessage(error);
-    logger.error(`Failed to send reply: ${errorMessage}`);
-
-    return {
-      success: false,
-      error: errorMessage,
     };
   }
 }
@@ -249,7 +215,6 @@ function escapeHtml(text: string): string {
 export default {
   verifyConnection,
   forwardEmail,
-  sendReplyEmail,
   sendNotification,
   scrubEmailAddresses,
 };

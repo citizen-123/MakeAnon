@@ -24,10 +24,6 @@
  *                 version: { type: string }
  *       503:
  *         description: Service is unhealthy
- */
-
-/**
- * @openapi
  * /stats:
  *   get:
  *     tags: [Health]
@@ -48,10 +44,6 @@
  *                     totalAliases: { type: integer }
  *                     activeAliases: { type: integer }
  *                     domainsCount: { type: integer }
- */
-
-/**
- * @openapi
  * /alias:
  *   post:
  *     tags: [Aliases]
@@ -104,10 +96,6 @@
  *         description: Invalid request
  *       409:
  *         description: Alias already exists
- */
-
-/**
- * @openapi
  * /domains:
  *   get:
  *     tags: [Domains]
@@ -126,10 +114,6 @@
  *                   type: array
  *                   items:
  *                     $ref: '#/components/schemas/Domain'
- */
-
-/**
- * @openapi
  * /verify/{token}:
  *   get:
  *     tags: [Aliases]
@@ -146,10 +130,6 @@
  *         description: Email verified successfully
  *       400:
  *         description: Invalid or expired token
- */
-
-/**
- * @openapi
  * /verify/resend:
  *   post:
  *     tags: [Aliases]
@@ -171,11 +151,6 @@
  *         description: Verification email sent
  *       404:
  *         description: Alias not found
- */
-
-
-/**
- * @openapi
  * /manage/{token}:
  *   get:
  *     tags: [Aliases]
@@ -240,10 +215,6 @@
  *         description: Alias deleted
  *       404:
  *         description: Alias not found
- */
-
-/**
- * @openapi
  * /manage/{token}/block:
  *   post:
  *     tags: [Aliases]
@@ -275,10 +246,6 @@
  *         description: Sender blocked
  *       404:
  *         description: Alias not found
- */
-
-/**
- * @openapi
  * /manage/{token}/block/{senderId}:
  *   delete:
  *     tags: [Aliases]

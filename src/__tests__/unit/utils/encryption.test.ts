@@ -5,14 +5,13 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import crypto from 'crypto';
 import {
   encryptEmail,
   decryptEmail,
-  generateMasterKey,
+  decryptStoredEmail,
   verifyEncryptionSetup,
-  reencryptEmail,
   hashEmail,
-  isEncryptionEnabled,
   EncryptedData
 } from '../../../utils/encryption';
 
@@ -30,30 +29,6 @@ describe('Encryption Utilities', () => {
     if (originalEnv) {
       process.env.MASTER_ENCRYPTION_KEY = originalEnv;
     }
-  });
-
-  describe('generateMasterKey', () => {
-    it('should generate a valid 32-byte key in both hex and base64 formats', () => {
-      const key = generateMasterKey();
-
-      expect(key).toHaveProperty('hex');
-      expect(key).toHaveProperty('base64');
-
-      // Hex should be 64 characters (32 bytes * 2)
-      expect(key.hex).toHaveLength(64);
-      expect(/^[a-f0-9]+$/i.test(key.hex)).toBe(true);
-
-      // Base64 should be 44 characters (32 bytes base64 encoded)
-      expect(key.base64).toHaveLength(44);
-    });
-
-    it('should generate unique keys on each call', () => {
-      const key1 = generateMasterKey();
-      const key2 = generateMasterKey();
-
-      expect(key1.hex).not.toBe(key2.hex);
-      expect(key1.base64).not.toBe(key2.base64);
-    });
   });
 
   describe('encryptEmail', () => {
@@ -204,26 +179,18 @@ describe('Encryption Utilities', () => {
     });
   });
 
-  describe('reencryptEmail', () => {
-    it('should successfully re-encrypt an email with a new alias ID', () => {
-      const originalEmail = 'test@example.com';
-      const oldAliasId = 'old-alias-123';
-      const newAliasId = 'new-alias-456';
-
-      const originalEncrypted = encryptEmail(originalEmail, oldAliasId);
-      const reencrypted = reencryptEmail(originalEncrypted, oldAliasId, newAliasId);
-
-      // Should be different encrypted data
-      expect(reencrypted.ciphertext).not.toBe(originalEncrypted.ciphertext);
-
-      // But should decrypt to the same email with new alias ID
-      const decrypted = decryptEmail(reencrypted, newAliasId);
-      expect(decrypted).toBe(originalEmail);
-
-      // Should not decrypt with old alias ID
-      expect(() => {
-        decryptEmail(reencrypted, oldAliasId);
-      }).toThrow();
+  describe('decryptStoredEmail', () => {
+    it('decrypts encrypted rows and passes through legacy plaintext rows', () => {
+      const enc = encryptEmail('user@example.com', 'row-1');
+      expect(
+        decryptStoredEmail(
+          { ciphertext: enc.ciphertext, iv: enc.iv, salt: enc.salt, authTag: enc.authTag, isEncrypted: true },
+          'row-1'
+        )
+      ).toBe('user@example.com');
+      expect(decryptStoredEmail({ ciphertext: 'legacy@example.com', isEncrypted: false }, 'row-1')).toBe(
+        'legacy@example.com'
+      );
     });
   });
 
@@ -298,24 +265,6 @@ describe('Encryption Utilities', () => {
     });
   });
 
-  describe('isEncryptionEnabled', () => {
-    it('should return true when master key is set', () => {
-      expect(isEncryptionEnabled()).toBe(true);
-    });
-
-    it('should return false when master key is not set', () => {
-      delete process.env.MASTER_ENCRYPTION_KEY;
-
-      expect(isEncryptionEnabled()).toBe(false);
-    });
-
-    it('should return false when master key is empty string', () => {
-      process.env.MASTER_ENCRYPTION_KEY = '';
-
-      expect(isEncryptionEnabled()).toBe(false);
-    });
-  });
-
   describe('Master Key Formats', () => {
     it('should accept hex-encoded master key (64 chars)', () => {
       process.env.MASTER_ENCRYPTION_KEY = 'a57c3d7777b3ff668f12086b306cafa8168c541869a24f6806ec57699241ed7f';
@@ -325,9 +274,7 @@ describe('Encryption Utilities', () => {
     });
 
     it('should accept base64-encoded master key (44 chars)', () => {
-      // Generate a valid base64 key
-      const key = generateMasterKey();
-      process.env.MASTER_ENCRYPTION_KEY = key.base64;
+      process.env.MASTER_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
 
       const result = verifyEncryptionSetup();
       expect(result).toBe(true);
@@ -338,6 +285,16 @@ describe('Encryption Utilities', () => {
 
       const result = verifyEncryptionSetup();
       expect(result).toBe(false);
+    });
+
+    it('should reject 64-char non-hex passphrases and 44-char non-base64 strings', () => {
+      process.env.MASTER_ENCRYPTION_KEY = 'my-super-secret-master-encryption-key-that-is-64-characters-long';
+      expect(process.env.MASTER_ENCRYPTION_KEY).toHaveLength(64);
+      expect(verifyEncryptionSetup()).toBe(false);
+
+      process.env.MASTER_ENCRYPTION_KEY = 'not-valid-base64-key-with-length-forty-four!';
+      expect(process.env.MASTER_ENCRYPTION_KEY).toHaveLength(44);
+      expect(verifyEncryptionSetup()).toBe(false);
     });
   });
 

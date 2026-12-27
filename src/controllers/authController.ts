@@ -4,9 +4,9 @@ import bcrypt from 'bcryptjs';
 import prisma from '../services/database';
 import { generateToken } from '../middleware/auth';
 import { AuthenticatedRequest } from '../types';
-import { isValidEmail } from '../utils/helpers';
-import { encryptEmail, decryptEmail, hashEmail, EncryptedData } from '../utils/encryption';
-import { invalidateAliasCache } from '../services/redis';
+import { isValidEmail, validateOptionalText, getBody } from '../utils/helpers';
+import { encryptEmail, decryptStoredEmail, hashEmail } from '../utils/encryption';
+import { invalidateAliasCache, invalidateDomainsCache } from '../services/redis';
 import logger from '../utils/logger';
 
 const SALT_ROUNDS = 12;
@@ -43,16 +43,16 @@ function decryptUserEmail(user: {
   emailAuthTag?: string | null;
   isEmailEncrypted?: boolean;
 }): string {
-  if (user.isEmailEncrypted && user.emailIv && user.emailSalt && user.emailAuthTag) {
-    const encryptedData: EncryptedData = {
+  return decryptStoredEmail(
+    {
       ciphertext: user.email,
       iv: user.emailIv,
       salt: user.emailSalt,
       authTag: user.emailAuthTag,
-    };
-    return decryptEmail(encryptedData, user.id);
-  }
-  return user.email;
+      isEncrypted: user.isEmailEncrypted,
+    },
+    user.id
+  );
 }
 
 /**
@@ -153,6 +153,13 @@ export async function signup(req: Request, res: Response): Promise<void> {
       message: 'Account created successfully',
     });
   } catch (error) {
+    if ((error as { code?: string })?.code === 'P2002') {
+      res.status(409).json({
+        success: false,
+        error: 'An account with this email already exists',
+      });
+      return;
+    }
     logger.error('Signup error:', error);
     res.status(500).json({
       success: false,
@@ -292,11 +299,19 @@ export async function getProfile(req: AuthenticatedRequest, res: Response): Prom
 export async function updateProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
     const userId = req.user!.id;
-    const { name } = req.body;
+    const { name } = getBody(req);
+
+    const nameError = validateOptionalText(name, 'name', 100);
+    if (nameError) {
+      res.status(400).json({ success: false, error: nameError });
+      return;
+    }
+
+    const normalizedName = typeof name === 'string' ? (name.trim() || null) : (name === null ? null : undefined);
 
     const user = await prisma.user.update({
       where: { id: userId },
-      data: { name },
+      data: normalizedName !== undefined ? { name: normalizedName } : {},
       select: {
         id: true,
         email: true,
@@ -419,7 +434,7 @@ export async function changePassword(req: AuthenticatedRequest, res: Response): 
 export async function deleteAccount(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
     const userId = req.user!.id;
-    const { password, confirmEmail } = req.body;
+    const { password, confirmEmail } = getBody(req);
 
     // Get current user
     const user = await prisma.user.findUnique({
@@ -436,7 +451,7 @@ export async function deleteAccount(req: AuthenticatedRequest, res: Response): P
 
     // Verify by password or email confirmation
     if (user.password) {
-      if (!password) {
+      if (!password || typeof password !== 'string') {
         res.status(400).json({
           success: false,
           error: 'Password is required to delete account',
@@ -454,7 +469,7 @@ export async function deleteAccount(req: AuthenticatedRequest, res: Response): P
       }
     } else {
       const plaintextEmail = decryptUserEmail(user);
-      if (confirmEmail?.toLowerCase() !== plaintextEmail) {
+      if (typeof confirmEmail !== 'string' || confirmEmail.toLowerCase() !== plaintextEmail) {
         res.status(400).json({
           success: false,
           error: 'Please confirm by entering your email address',
@@ -500,6 +515,9 @@ export async function deleteAccount(req: AuthenticatedRequest, res: Response): P
         })
       )
     );
+    if (deletedAliases.length > 0) {
+      await invalidateDomainsCache().catch(() => undefined);
+    }
 
     logger.info(`Account deleted: [encrypted] (${deletedAliases.length} aliases removed)`);
 

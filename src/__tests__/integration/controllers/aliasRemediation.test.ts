@@ -9,9 +9,8 @@ import { describe, it, expect, beforeEach, beforeAll, jest } from '@jest/globals
 import express, { Express } from 'express';
 import request from 'supertest';
 
-jest.mock('../../../services/database', () => ({
-  __esModule: true,
-  default: {
+jest.mock('../../../services/database', () => {
+  const db = {
     alias: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -25,12 +24,16 @@ jest.mock('../../../services/database', () => ({
     domain: { update: jest.fn(), findUnique: jest.fn() },
     blockedSender: { upsert: jest.fn(), deleteMany: jest.fn() },
     emailLog: { findMany: jest.fn(), count: jest.fn() },
-  },
-}));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    $transaction: jest.fn(async (fn: any) => fn(db)),
+  };
+  return { __esModule: true, default: db };
+});
 
 jest.mock('../../../services/redis', () => ({
   checkRateLimit: jest.fn(),
   invalidateAliasCache: jest.fn(),
+  invalidateDomainsCache: jest.fn(),
 }));
 
 jest.mock('../../../services/domainService', () => ({
@@ -91,6 +94,8 @@ describe('Alias remediation', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    m(prisma.$transaction).mockImplementation(async (fn: any) => fn(prisma));
     m(redis.checkRateLimit).mockResolvedValue({ allowed: true, remaining: 5, resetAt: new Date() });
     m(domainService.getDefaultDomain).mockResolvedValue(DOMAIN);
     m(domainService.getDomainById).mockResolvedValue(DOMAIN);
@@ -294,6 +299,26 @@ describe('Alias remediation', () => {
       expect(args.skip).toBe(0);
     });
 
+    it('validates the active query param (accepts only true or false)', async () => {
+      m(prisma.alias.findMany).mockResolvedValue([]);
+      m(prisma.alias.count).mockResolvedValue(0);
+
+      for (const query of ['active=yes', 'active=', 'active=true&active=false']) {
+        const res = await request(app).get(`/aliases?${query}`).set('x-test-user', 'u1');
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ success: false, error: 'active must be true or false' });
+      }
+      expect(m(prisma.alias.findMany)).not.toHaveBeenCalled();
+
+      const okTrue = await request(app).get('/aliases?active=true').set('x-test-user', 'u1');
+      expect(okTrue.status).toBe(200);
+      expect(m(prisma.alias.findMany).mock.calls[0][0].where.isActive).toBe(true);
+
+      const okFalse = await request(app).get('/aliases?active=false').set('x-test-user', 'u1');
+      expect(okFalse.status).toBe(200);
+      expect(m(prisma.alias.findMany).mock.calls[1][0].where.isActive).toBe(false);
+    });
+
     it('rejects non-string log filters', async () => {
       const res = await request(app).get('/logs?aliasId=a&aliasId=b').set('x-test-user', 'u1');
       expect(res.status).toBe(400);
@@ -370,6 +395,30 @@ describe('Alias remediation', () => {
       expect(r2.status).toBe(200);
       expect(r1.body).toEqual(r2.body);
       expect(m(verificationService.sendAliasVerificationEmail)).toHaveBeenCalledWith('user@example.com', alias.fullAddress, 'a1');
+    });
+  });
+
+  describe('replyEnabled rejection and P2002 race handling', () => {
+    it('rejects replyEnabled=true on token and private alias updates with 400', async () => {
+      const r1 = await request(app).put('/manage/tok').send({ replyEnabled: true });
+      const r2 = await request(app).put('/aliases/a1').set('x-test-user', 'u1').send({ replyEnabled: true });
+
+      expect(r1.status).toBe(400);
+      expect(r2.status).toBe(400);
+      expect(m(prisma.alias.update)).not.toHaveBeenCalled();
+    });
+
+    it('returns 409 when a concurrent create hits Prisma P2002', async () => {
+      m(prisma.alias.count).mockResolvedValue(0);
+      m(prisma.alias.findFirst).mockResolvedValue(null);
+      m(prisma.alias.create).mockRejectedValue(Object.assign(new Error('Unique constraint'), { code: 'P2002' }));
+
+      const res = await request(app).post('/alias').send({
+        destinationEmail: 'user@example.com',
+        customAlias: 'takenname',
+      });
+
+      expect(res.status).toBe(409);
     });
   });
 });

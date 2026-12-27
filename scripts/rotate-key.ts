@@ -38,68 +38,22 @@
  *   hashed values derived from the old key.
  */
 
-import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
+import {
+  parseKey,
+  encryptEmail,
+  decryptEmail,
+  hashEmail,
+  EncryptedData,
+} from '../src/utils/encryption';
 
-// --- Crypto: must match src/utils/encryption.ts exactly ---------------------
+// --- Crypto helpers ---------------------------------------------------------
 
-const ALGORITHM = 'aes-256-gcm';
-const IV_LENGTH = 16;
-const SALT_LENGTH = 32;
-const KEY_LENGTH = 32;
-
-function parseKey(keyStr: string, name: string): Buffer {
-  if (keyStr.length === 64) return Buffer.from(keyStr, 'hex');
-  if (keyStr.length === 44) return Buffer.from(keyStr, 'base64');
-  throw new Error(`${name} must be 32 bytes (64 hex chars or 44 base64 chars)`);
-}
-
-function deriveKey(masterKey: Buffer, contextId: string, salt: Buffer): Buffer {
-  return Buffer.from(
-    crypto.hkdfSync('sha256', masterKey, salt, `makeanon-alias-${contextId}`, KEY_LENGTH)
-  );
-}
-
-interface Encrypted {
-  ciphertext: string;
-  iv: string;
-  salt: string;
-  authTag: string;
-}
-
-function decrypt(data: Encrypted, contextId: string, masterKey: Buffer): string {
-  const key = deriveKey(masterKey, contextId, Buffer.from(data.salt, 'base64'));
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(data.iv, 'base64'));
-  decipher.setAuthTag(Buffer.from(data.authTag, 'base64'));
-  let plaintext = decipher.update(data.ciphertext, 'base64', 'utf8');
-  plaintext += decipher.final('utf8');
-  return plaintext;
-}
-
-function encrypt(plaintext: string, contextId: string, masterKey: Buffer): Encrypted {
-  const salt = crypto.randomBytes(SALT_LENGTH);
-  const iv = crypto.randomBytes(IV_LENGTH);
-  const key = deriveKey(masterKey, contextId, salt);
-  const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-  let ciphertext = cipher.update(plaintext, 'utf8', 'base64');
-  ciphertext += cipher.final('base64');
-  return {
-    ciphertext,
-    iv: iv.toString('base64'),
-    salt: salt.toString('base64'),
-    authTag: cipher.getAuthTag().toString('base64'),
-  };
-}
-
-function hashWithKey(email: string, masterKey: Buffer): string {
-  return crypto.createHmac('sha256', masterKey).update(email.toLowerCase().trim()).digest('hex');
-}
-
-function tryDecrypt(data: Encrypted, contextId: string, masterKey: Buffer): string | null {
+function tryDecrypt(data: EncryptedData, contextId: string, masterKey: Buffer): string | null {
   try {
-    return decrypt(data, contextId, masterKey);
+    return decryptEmail(data, contextId, masterKey);
   } catch {
     return null;
   }
@@ -143,7 +97,7 @@ const userSelect = {
   emailAuthTag: true,
 } as const;
 
-function aliasEnc(a: AliasRow): Encrypted | null {
+function aliasEnc(a: AliasRow): EncryptedData | null {
   if (!a.destinationIv || !a.destinationSalt || !a.destinationAuthTag) return null;
   return {
     ciphertext: a.destinationEmail,
@@ -153,15 +107,15 @@ function aliasEnc(a: AliasRow): Encrypted | null {
   };
 }
 
-function userEnc(u: UserRow): Encrypted | null {
+function userEnc(u: UserRow): EncryptedData | null {
   if (!u.emailIv || !u.emailSalt || !u.emailAuthTag) return null;
   return { ciphertext: u.email, iv: u.emailIv, salt: u.emailSalt, authTag: u.emailAuthTag };
 }
 
 /** Re-encrypt with the new key and confirm it round-trips before writing. */
-function reencrypt(plaintext: string, id: string, newKey: Buffer): Encrypted {
-  const enc = encrypt(plaintext, id, newKey);
-  if (decrypt(enc, id, newKey) !== plaintext) {
+function reencrypt(plaintext: string, id: string, newKey: Buffer): EncryptedData {
+  const enc = encryptEmail(plaintext, id, newKey);
+  if (decryptEmail(enc, id, newKey) !== plaintext) {
     throw new Error(`Round-trip check failed for row ${id}`);
   }
   return enc;
@@ -219,7 +173,7 @@ async function main(): Promise<void> {
       orderBy: { createdAt: 'asc' },
     });
 
-    const checkSample = (kind: string, id: string, enc: Encrypted | null): void => {
+    const checkSample = (kind: string, id: string, enc: EncryptedData | null): void => {
       if (!enc) throw new Error(`Sample ${kind} ${id} is missing encryption fields`);
       if (tryDecrypt(enc, id, oldKey) !== null) {
         console.log(`  OK: old key decrypts ${kind} ${id}`);
@@ -272,7 +226,7 @@ async function main(): Promise<void> {
           if (!dryRun) {
             await tx.alias.update({
               where: { id: alias.id },
-              data: { destinationHash: hashWithKey(alias.destinationEmail, newKey) },
+              data: { destinationHash: hashEmail(alias.destinationEmail, newKey) },
             });
           }
           continue;
@@ -295,7 +249,7 @@ async function main(): Promise<void> {
         }
 
         // Throws (and rolls back everything) if the old key can't decrypt it.
-        const plaintext = decrypt(enc, alias.id, oldKey);
+        const plaintext = decryptEmail(enc, alias.id, oldKey);
         const next = reencrypt(plaintext, alias.id, newKey);
         s.aliasesReencrypted++;
         if (!dryRun) {
@@ -306,7 +260,7 @@ async function main(): Promise<void> {
               destinationIv: next.iv,
               destinationSalt: next.salt,
               destinationAuthTag: next.authTag,
-              destinationHash: hashWithKey(plaintext, newKey),
+              destinationHash: hashEmail(plaintext, newKey),
             },
           });
         }
@@ -321,7 +275,7 @@ async function main(): Promise<void> {
           if (!dryRun) {
             await tx.user.update({
               where: { id: user.id },
-              data: { emailHash: hashWithKey(user.email, newKey) },
+              data: { emailHash: hashEmail(user.email, newKey) },
             });
           }
           continue;
@@ -343,7 +297,7 @@ async function main(): Promise<void> {
           continue;
         }
 
-        const plaintext = decrypt(enc, user.id, oldKey);
+        const plaintext = decryptEmail(enc, user.id, oldKey);
         const next = reencrypt(plaintext, user.id, newKey);
         s.usersReencrypted++;
         if (!dryRun) {
@@ -354,7 +308,7 @@ async function main(): Promise<void> {
               emailIv: next.iv,
               emailSalt: next.salt,
               emailAuthTag: next.authTag,
-              emailHash: hashWithKey(plaintext, newKey),
+              emailHash: hashEmail(plaintext, newKey),
             },
           });
         }

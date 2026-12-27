@@ -1,6 +1,4 @@
-import { Router, Request, Response, NextFunction } from 'express';
-import rateLimit, { RateLimitRequestHandler } from 'express-rate-limit';
-import RedisStore from 'rate-limit-redis';
+import { Router } from 'express';
 import {
   createPublicAlias,
   getAliasByToken,
@@ -15,54 +13,26 @@ import {
   resendManagementLink,
 } from '../controllers/verifyController';
 import { listDomains } from '../controllers/domainController';
-import { getRedisClient } from '../services/redis';
+import { lazyLimiter } from '../middleware/rateLimiter';
 
 const router = Router();
 
-let _managementLimiter: RateLimitRequestHandler | null = null;
+const aliasCreationLimiter = lazyLimiter('rl:alias:create:', {
+  windowMs: 60 * 60 * 1000,
+  limit: parseInt(process.env.ALIAS_CREATION_LIMIT_PER_IP_PER_HOUR || '20', 10),
+});
 
-function createRedisStore(): RedisStore | undefined {
-  try {
-    const client = getRedisClient();
-    if (!client || typeof client.call !== 'function') return undefined;
-    return new RedisStore({
-      sendCommand: (...args: string[]) =>
-        client.call(args[0], ...args.slice(1)) as Promise<string>,
-      prefix: 'rl:mgmt:',
-    });
-  } catch {
-    return undefined;
-  }
-}
-
-function getManagementLimiter(): RateLimitRequestHandler {
-  if (!_managementLimiter) {
-    const store = createRedisStore();
-    _managementLimiter = rateLimit({
-      windowMs: 15 * 60 * 1000,
-      max: 20,
-      message: {
-        success: false,
-        error: 'Too many requests. Please try again later.',
-      },
-      standardHeaders: true,
-      legacyHeaders: false,
-      ...(store ? { store } : {}),
-    });
-  }
-  return _managementLimiter;
-}
-
-function managementLimiter(req: Request, res: Response, next: NextFunction) {
-  getManagementLimiter()(req, res, next);
-}
+const managementLimiter = lazyLimiter('rl:mgmt:', {
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+});
 
 // ============================================================================
 // Public Alias Creation
 // ============================================================================
 
 // Create a new alias (no auth required)
-router.post('/alias', createPublicAlias);
+router.post('/alias', aliasCreationLimiter, createPublicAlias);
 
 // ============================================================================
 // Verification

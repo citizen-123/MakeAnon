@@ -1,11 +1,11 @@
 import { Router, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../services/database';
-import { authenticate } from '../middleware/auth';
+import { authenticate, requireAdmin } from '../middleware/auth';
 import { AuthenticatedRequest } from '../types';
 import { hashEmail } from '../utils/encryption';
-import { invalidateAliasCache } from '../services/redis';
-import { deleteAliasesWhere, invalidateUserAliasCaches } from '../services/aliasCleanup';
+import { invalidateAliasCache, invalidateDomainsCache } from '../services/redis';
+import { runCleanup, invalidateUserAliasCaches } from '../services/aliasCleanup';
 import { parsePagination } from '../utils/helpers';
 import logger from '../utils/logger';
 
@@ -52,18 +52,7 @@ const router = Router();
 
 // All routes require authentication and admin privileges
 router.use(authenticate);
-
-// Middleware to check admin status
-router.use((req: AuthenticatedRequest, res: Response, next) => {
-  if (!req.user?.isAdmin) {
-    res.status(403).json({
-      success: false,
-      error: 'Admin access required',
-    });
-    return;
-  }
-  next();
-});
+router.use(requireAdmin);
 
 // ============================================================================
 // Dashboard Stats
@@ -72,9 +61,9 @@ router.use((req: AuthenticatedRequest, res: Response, next) => {
 router.get('/stats', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const weekStart = new Date(todayStart);
-    weekStart.setDate(weekStart.getDate() - 7);
+    weekStart.setUTCDate(weekStart.getUTCDate() - 7);
 
     const [
       totalAliases,
@@ -248,7 +237,11 @@ router.get('/aliases', async (req: AuthenticatedRequest, res: Response) => {
         where.OR.push({ destinationHash: hashEmail(search) });
       }
     }
-    if (typeof active === 'string') {
+    if (active !== undefined) {
+      if (active !== 'true' && active !== 'false') {
+        res.status(400).json({ success: false, error: 'active must be true or false' });
+        return;
+      }
       where.isActive = active === 'true';
     }
 
@@ -291,17 +284,26 @@ router.delete('/aliases/:id', async (req: AuthenticatedRequest, res: Response) =
       return;
     }
 
-    await prisma.alias.delete({ where: { id } });
-    await prisma.domain.update({
-      where: { id: alias.domainId },
-      data: { aliasCount: { decrement: 1 } },
+    await prisma.$transaction(async (tx) => {
+      await tx.alias.delete({ where: { id } });
+      await tx.domain.update({
+        where: { id: alias.domainId },
+        data: { aliasCount: { decrement: 1 } },
+      });
     });
-    await invalidateAliasCache(alias.fullAddress);
+    await Promise.all([
+      invalidateAliasCache(alias.fullAddress),
+      invalidateDomainsCache(),
+    ]);
 
     logger.info(`Admin deleted alias: ${alias.fullAddress}`);
 
     res.json({ success: true, message: 'Alias deleted successfully' });
   } catch (error) {
+    if ((error as { code?: string })?.code === 'P2025') {
+      res.status(404).json({ success: false, error: 'Alias not found' });
+      return;
+    }
     logger.error('Admin delete alias error:', error);
     res.status(500).json({ success: false, error: 'Failed to delete alias' });
   }
@@ -359,38 +361,12 @@ router.get('/logs', async (req: AuthenticatedRequest, res: Response) => {
 // System
 // ============================================================================
 
-router.post('/cleanup', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/cleanup', async (_req: AuthenticatedRequest, res: Response) => {
   try {
-    // Clean expired tokens
-    const expiredTokens = await prisma.verificationToken.deleteMany({
-      where: { expiresAt: { lt: new Date() } },
-    });
-
-    // Clean expired aliases if configured
-    let expiredAliases = 0;
-    if (process.env.DELETE_EXPIRED_ALIASES === 'true') {
-      expiredAliases = await deleteAliasesWhere({ expiresAt: { lt: new Date() } });
-    }
-
-    // Clean old logs if configured
-    let oldLogs = 0;
-    const logRetentionDays = parseInt(process.env.LOG_RETENTION_DAYS || '30');
-    if (logRetentionDays > 0) {
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() - logRetentionDays);
-      const result = await prisma.emailLog.deleteMany({
-        where: { createdAt: { lt: cutoff } },
-      });
-      oldLogs = result.count;
-    }
-
+    const data = await runCleanup();
     res.json({
       success: true,
-      data: {
-        expiredTokens: expiredTokens.count,
-        expiredAliases,
-        oldLogs,
-      },
+      data,
       message: 'Cleanup completed successfully',
     });
   } catch (error) {

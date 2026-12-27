@@ -21,9 +21,6 @@ RUN rm -rf /opt/haraka/config/*
 # Copy our configuration
 COPY config/ /opt/haraka/config/
 
-# Copy custom plugins if any
-COPY plugins/ /opt/haraka/plugins/
-
 # Create queue directory with proper permissions
 RUN mkdir -p /opt/haraka/queue && chmod 755 /opt/haraka/queue
 

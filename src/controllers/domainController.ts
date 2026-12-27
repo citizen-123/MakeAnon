@@ -68,14 +68,6 @@ export async function getDomain(req: Request, res: Response): Promise<void> {
  */
 export async function createDomainHandler(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
-    if (!req.user?.isAdmin) {
-      res.status(403).json({
-        success: false,
-        error: 'Admin access required',
-      });
-      return;
-    }
-
     const { domain, description, isDefault, isPublic } = req.body;
 
     if (!domain || typeof domain !== 'string') {
@@ -115,14 +107,6 @@ export async function createDomainHandler(req: AuthenticatedRequest, res: Respon
  */
 export async function updateDomainHandler(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
-    if (!req.user?.isAdmin) {
-      res.status(403).json({
-        success: false,
-        error: 'Admin access required',
-      });
-      return;
-    }
-
     const id = req.params.id as string;
     const { description, isDefault, isPublic } = req.body;
 
@@ -155,14 +139,6 @@ export async function updateDomainHandler(req: AuthenticatedRequest, res: Respon
  */
 export async function deleteDomainHandler(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
-    if (!req.user?.isAdmin) {
-      res.status(403).json({
-        success: false,
-        error: 'Admin access required',
-      });
-      return;
-    }
-
     const id = req.params.id as string;
 
     const deleted = await deleteDomain(id);
@@ -193,14 +169,6 @@ export async function deleteDomainHandler(req: AuthenticatedRequest, res: Respon
  */
 export async function toggleDomainHandler(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
-    if (!req.user?.isAdmin) {
-      res.status(403).json({
-        success: false,
-        error: 'Admin access required',
-      });
-      return;
-    }
-
     const id = req.params.id as string;
 
     const updated = await toggleDomainStatus(id);

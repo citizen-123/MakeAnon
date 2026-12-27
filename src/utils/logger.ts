@@ -9,7 +9,7 @@ const logFormat = winston.format.combine(
 );
 
 const logger = winston.createLogger({
-  level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+  level: process.env.LOG_LEVEL || (process.env.NODE_ENV === 'production' ? 'info' : 'debug'),
   format: logFormat,
   transports: [
     new winston.transports.Console({
@@ -21,13 +21,14 @@ const logger = winston.createLogger({
   ],
 });
 
-// Add file transport in production
+// Add rotated file transports in production so logs cannot fill the disk
 if (process.env.NODE_ENV === 'production') {
+  const fileLimit = { maxsize: 10 * 1024 * 1024, maxFiles: 5, tailable: true };
   logger.add(
-    new winston.transports.File({ filename: 'logs/error.log', level: 'error' })
+    new winston.transports.File({ filename: 'logs/error.log', level: 'error', ...fileLimit })
   );
   logger.add(
-    new winston.transports.File({ filename: 'logs/combined.log' })
+    new winston.transports.File({ filename: 'logs/combined.log', ...fileLimit })
   );
 }
 

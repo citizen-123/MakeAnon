@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import prisma from '../services/database';
 import { getDefaultDomain, getDomainById } from '../services/domainService';
 import { sendAliasVerificationEmail, sendManagementLinkEmail } from '../services/verificationService';
-import { checkRateLimit, invalidateAliasCache } from '../services/redis';
+import { checkRateLimit, invalidateAliasCache, invalidateDomainsCache } from '../services/redis';
 import { AuthenticatedRequest } from '../types';
 import {
   generateAlias,
@@ -18,13 +19,14 @@ import {
   parseExpiresInDays,
   parsePagination,
   validateOptionalText,
+  getBody,
   MAX_EXPIRES_IN_DAYS,
   MIN_EXPIRES_IN_DAYS,
   MAX_LABEL_LENGTH,
   MAX_DESCRIPTION_LENGTH,
   MAX_REASON_LENGTH,
 } from '../utils/helpers';
-import { encryptEmail, decryptEmail, hashEmail, EncryptedData } from '../utils/encryption';
+import { encryptEmail, decryptStoredEmail, hashEmail } from '../utils/encryption';
 import logger from '../utils/logger';
 
 const MAX_ALIASES_PER_EMAIL = parseInt(process.env.MAX_ALIASES_PER_EMAIL || '10');
@@ -52,10 +54,6 @@ const ALIAS_SORT_FIELDS = new Set([
 ]);
 
 type Body = Record<string, unknown>;
-
-function getBody(req: Request): Body {
-  return req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as Body) : {};
-}
 
 /**
  * Validate label/description inputs. Returns an error message or null.
@@ -89,19 +87,117 @@ function disabledAtTransition(wasActive: boolean, isActive: boolean | undefined)
  * Strip encryption fields and decrypt destination email for API response
  */
 function decryptAliasForResponse(alias: any): any {
-  let destinationEmail = alias.destinationEmail;
-  if (alias.isEncrypted && alias.destinationIv && alias.destinationSalt && alias.destinationAuthTag) {
-    const encryptedData: EncryptedData = {
+  const destinationEmail = decryptStoredEmail(
+    {
       ciphertext: alias.destinationEmail,
       iv: alias.destinationIv,
       salt: alias.destinationSalt,
       authTag: alias.destinationAuthTag,
-    };
-    destinationEmail = decryptEmail(encryptedData, alias.id);
-  }
+      isEncrypted: alias.isEncrypted,
+    },
+    alias.id
+  );
 
   const { destinationIv, destinationSalt, destinationAuthTag, isEncrypted, destinationHash, ...safeAlias } = alias;
   return { ...safeAlias, destinationEmail };
+}
+
+class ClientError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Validate fields shared between public and private alias creation.
+ */
+function validateCreateFields(body: Body): { error?: string; expiryDays: number | null } {
+  const { domainId, customAlias, label, description, expiresIn } = body;
+
+  if (domainId !== undefined && domainId !== null && typeof domainId !== 'string') {
+    return { error: 'Invalid domain selected', expiryDays: null };
+  }
+  if (customAlias !== undefined && customAlias !== null && typeof customAlias !== 'string') {
+    return { error: 'Invalid alias format', expiryDays: null };
+  }
+  const textError = validateLabelAndDescription(label, description);
+  if (textError) {
+    return { error: textError, expiryDays: null };
+  }
+  const expiry = parseExpiresInDays(expiresIn);
+  if (!expiry.valid) {
+    return { error: EXPIRES_IN_ERROR, expiryDays: null };
+  }
+  if (customAlias) {
+    if (!ALLOW_CUSTOM_ALIASES) {
+      return { error: 'Custom aliases are not allowed', expiryDays: null };
+    }
+    if (!isValidCustomAlias(customAlias)) {
+      return {
+        error: 'Invalid or reserved alias. Use 4-32 alphanumeric characters, dots, hyphens, or underscores.',
+        expiryDays: null,
+      };
+    }
+  }
+  return { expiryDays: expiry.days };
+}
+
+/**
+ * Pick and reserve an alias name inside a transaction.
+ */
+async function resolveAliasName(
+  tx: Prisma.TransactionClient,
+  customAlias: string | undefined,
+  domainId: string
+): Promise<string> {
+  if (customAlias) {
+    const normalized = customAlias.toLowerCase();
+    const existing = await tx.alias.findFirst({
+      where: { alias: normalized, domainId },
+    });
+    if (existing) {
+      throw new ClientError(409, 'This alias is already taken. Please choose a different one.');
+    }
+    return normalized;
+  }
+
+  for (let attempts = 0; attempts < 10; attempts++) {
+    const candidate = generateAlias();
+    const existing = await tx.alias.findFirst({
+      where: { alias: candidate, domainId },
+    });
+    if (!existing) return candidate;
+  }
+  throw new ClientError(500, 'Failed to generate unique alias. Please try again.');
+}
+
+function handleCreateError(error: unknown, res: Response, logLabel: string): void {
+  if (error instanceof ClientError) {
+    res.status(error.status).json({ success: false, error: error.message });
+    return;
+  }
+  const code = (error as { code?: string })?.code;
+  if (code === 'P2002') {
+    res.status(409).json({
+      success: false,
+      error: 'This alias is already taken. Please choose a different one.',
+    });
+    return;
+  }
+  if (code === 'P2034') {
+    res.status(409).json({
+      success: false,
+      error: 'Too many concurrent requests. Please try again.',
+    });
+    return;
+  }
+  logger.error(`${logLabel} error:`, error);
+  res.status(500).json({
+    success: false,
+    error: 'Failed to create alias',
+  });
 }
 
 // ============================================================================
@@ -114,7 +210,8 @@ function decryptAliasForResponse(alias: any): any {
  */
 export async function createPublicAlias(req: Request, res: Response): Promise<void> {
   try {
-    const { destinationEmail, domainId, customAlias, label, description, expiresIn } = getBody(req);
+    const body = getBody(req);
+    const { destinationEmail, domainId, customAlias, label, description } = body;
 
     // Per-IP creation limit (checked first so varying the destination doesn't help)
     const ipLimit = await checkRateLimit(`alias:create:ip:${req.ip || 'unknown'}`, ALIAS_CREATION_LIMIT_PER_IP, 3600);
@@ -127,7 +224,6 @@ export async function createPublicAlias(req: Request, res: Response): Promise<vo
       return;
     }
 
-    // Validate destination email
     if (!isValidEmail(destinationEmail)) {
       res.status(400).json({
         success: false,
@@ -136,31 +232,14 @@ export async function createPublicAlias(req: Request, res: Response): Promise<vo
       return;
     }
 
-    if (domainId !== undefined && domainId !== null && typeof domainId !== 'string') {
-      res.status(400).json({ success: false, error: 'Invalid domain selected' });
-      return;
-    }
-
-    if (customAlias !== undefined && customAlias !== null && typeof customAlias !== 'string') {
-      res.status(400).json({ success: false, error: 'Invalid alias format' });
-      return;
-    }
-
-    const textError = validateLabelAndDescription(label, description);
-    if (textError) {
-      res.status(400).json({ success: false, error: textError });
-      return;
-    }
-
-    const expiry = parseExpiresInDays(expiresIn);
-    if (!expiry.valid) {
-      res.status(400).json({ success: false, error: EXPIRES_IN_ERROR });
+    const common = validateCreateFields(body);
+    if (common.error) {
+      res.status(400).json({ success: false, error: common.error });
       return;
     }
 
     const email = destinationEmail.toLowerCase();
 
-    // Block disposable emails if configured
     if (BLOCK_DISPOSABLE && isDisposableEmail(email)) {
       res.status(400).json({
         success: false,
@@ -176,26 +255,8 @@ export async function createPublicAlias(req: Request, res: Response): Promise<vo
     if (!rateLimit.allowed) {
       res.status(429).json({
         success: false,
-        error: `Too many aliases created. Please try again later.`,
+        error: 'Too many aliases created. Please try again later.',
         retryAfter: Math.ceil((rateLimit.resetAt.getTime() - Date.now()) / 1000),
-      });
-      return;
-    }
-
-    // Check alias limit per email (using hash for privacy). Counts aliases that are
-    // active or still pending verification; disabled aliases don't count.
-    const existingCount = await prisma.alias.count({
-      where: {
-        destinationHash: emailHash,
-        isPrivate: false,
-        OR: [{ isActive: true }, { emailVerified: false }],
-      },
-    });
-
-    if (existingCount >= MAX_ALIASES_PER_EMAIL) {
-      res.status(400).json({
-        success: false,
-        error: 'Unable to create an alias for this address right now. Please try again later or create an account.',
       });
       return;
     }
@@ -212,125 +273,86 @@ export async function createPublicAlias(req: Request, res: Response): Promise<vo
       return;
     }
 
-    // Handle custom or generated alias
-    let aliasName: string;
-
-    if (customAlias) {
-      if (!ALLOW_CUSTOM_ALIASES) {
-        res.status(400).json({
-          success: false,
-          error: 'Custom aliases are not allowed',
-        });
-        return;
-      }
-
-      if (!isValidCustomAlias(customAlias)) {
-        res.status(400).json({
-          success: false,
-          error: 'Invalid or reserved alias. Use 4-32 alphanumeric characters, dots, hyphens, or underscores.',
-        });
-        return;
-      }
-
-      // Check if custom alias is available
-      const existing = await prisma.alias.findFirst({
-        where: {
-          alias: customAlias.toLowerCase(),
-          domainId: domain.id,
-        },
-      });
-
-      if (existing) {
-        res.status(409).json({
-          success: false,
-          error: 'This alias is already taken. Please choose a different one.',
-        });
-        return;
-      }
-
-      aliasName = customAlias.toLowerCase();
-    } else {
-      // Generate unique alias
-      let attempts = 0;
-      const maxAttempts = 10;
-
-      do {
-        aliasName = generateAlias();
-        const existing = await prisma.alias.findFirst({
-          where: { alias: aliasName, domainId: domain.id },
-        });
-        if (!existing) break;
-        attempts++;
-      } while (attempts < maxAttempts);
-
-      if (attempts >= maxAttempts) {
-        res.status(500).json({
-          success: false,
-          error: 'Failed to generate unique alias. Please try again.',
-        });
-        return;
-      }
-    }
-
-    const fullAddress = createFullAliasEmail(aliasName, domain.domain);
     const managementToken = generateManagementToken();
     const replyPrefix = generateReplyPrefix();
+    const aliasId = crypto.randomUUID();
+    const encryptedData = encryptEmail(email, aliasId);
 
-    // Generate a temporary ID for encryption (we'll use the actual ID after creation)
-    const tempId = crypto.randomUUID();
+    // Serializable transaction prevents concurrent bursts from exceeding MAX_ALIASES_PER_EMAIL
+    const newAlias = await prisma.$transaction(
+      async (tx) => {
+        const existingCount = await tx.alias.count({
+          where: {
+            destinationHash: emailHash,
+            isPrivate: false,
+            OR: [{ isActive: true }, { emailVerified: false }],
+          },
+        });
+        if (existingCount >= MAX_ALIASES_PER_EMAIL) {
+          throw new ClientError(
+            400,
+            'Unable to create an alias for this address right now. Please try again later or create an account.'
+          );
+        }
 
-    // Encrypt the destination email
-    const encryptedData = encryptEmail(email, tempId);
+        const aliasName = await resolveAliasName(tx, (customAlias as string) || undefined, domain.id);
+        const fullAddress = createFullAliasEmail(aliasName, domain.domain);
 
-    // When verification is required the alias stays inactive (and does not
-    // forward) until the destination owner clicks the verification link.
-    const newAlias = await prisma.alias.create({
-      data: {
-        id: tempId, // Use the same ID we used for encryption
-        alias: aliasName,
-        domainId: domain.id,
-        fullAddress,
-        destinationEmail: encryptedData.ciphertext,
-        destinationIv: encryptedData.iv,
-        destinationSalt: encryptedData.salt,
-        destinationAuthTag: encryptedData.authTag,
-        destinationHash: emailHash,
-        isEncrypted: true,
-        emailVerified: !REQUIRE_VERIFICATION,
-        label: (label as string | null | undefined) || null,
-        description: (description as string | null | undefined) || null,
-        isActive: !REQUIRE_VERIFICATION,
-        isPrivate: false,
-        managementToken,
-        replyPrefix,
-        replyEnabled: false,
-        expiresAt: expiry.days ? calculateExpiresAt(expiry.days) : null,
+        const created = await tx.alias.create({
+          data: {
+            id: aliasId,
+            alias: aliasName,
+            domainId: domain.id,
+            fullAddress,
+            destinationEmail: encryptedData.ciphertext,
+            destinationIv: encryptedData.iv,
+            destinationSalt: encryptedData.salt,
+            destinationAuthTag: encryptedData.authTag,
+            destinationHash: emailHash,
+            isEncrypted: true,
+            emailVerified: !REQUIRE_VERIFICATION,
+            label: (label as string | null | undefined) || null,
+            description: (description as string | null | undefined) || null,
+            isActive: !REQUIRE_VERIFICATION,
+            isPrivate: false,
+            managementToken,
+            replyPrefix,
+            replyEnabled: false,
+            expiresAt: common.expiryDays ? calculateExpiresAt(common.expiryDays) : null,
+          },
+          include: {
+            domain: {
+              select: { id: true, domain: true },
+            },
+          },
+        });
+
+        await tx.domain.update({
+          where: { id: domain.id },
+          data: { aliasCount: { increment: 1 } },
+        });
+
+        return created;
       },
-      include: {
-        domain: {
-          select: { id: true, domain: true },
-        },
-      },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
 
-    // Update domain alias count
-    await prisma.domain.update({
-      where: { id: domain.id },
-      data: { aliasCount: { increment: 1 } },
-    });
+    await Promise.all([
+      invalidateAliasCache(newAlias.fullAddress),
+      invalidateDomainsCache(),
+    ]);
 
-    // Drop any stale cache entry for this address
-    await invalidateAliasCache(fullAddress);
+    const emailSent = REQUIRE_VERIFICATION
+      ? await sendAliasVerificationEmail(email, newAlias.fullAddress, newAlias.id)
+      : await sendManagementLinkEmail(email, newAlias.fullAddress, createManagementUrl(managementToken));
 
-    // Send verification email
-    if (REQUIRE_VERIFICATION) {
-      await sendAliasVerificationEmail(email, fullAddress, newAlias.id);
-    } else {
-      // Send management link directly
-      await sendManagementLinkEmail(email, fullAddress, createManagementUrl(managementToken));
+    if (!emailSent) {
+      logger.warn(
+        `Failed to send ${REQUIRE_VERIFICATION ? 'verification' : 'management link'} email for public alias ${newAlias.fullAddress}`
+      );
     }
 
-    logger.info(`Public alias created: ${fullAddress} -> [encrypted]`);
+    logger.info(`Public alias created: ${newAlias.fullAddress} -> [encrypted]`);
 
     res.status(201).json({
       success: true,
@@ -339,25 +361,25 @@ export async function createPublicAlias(req: Request, res: Response): Promise<vo
         alias: newAlias.alias,
         fullAddress: newAlias.fullAddress,
         domain: newAlias.domain,
-        destinationEmail: email, // Return plaintext to the creator (they know their own email)
+        destinationEmail: email,
         emailVerified: newAlias.emailVerified,
         isActive: newAlias.isActive,
         label: newAlias.label,
         replyEnabled: newAlias.replyEnabled,
         createdAt: newAlias.createdAt,
         expiresAt: newAlias.expiresAt,
-        managementToken: managementToken,
+        managementToken,
       },
       message: REQUIRE_VERIFICATION
-        ? 'Alias created! Check your inbox and verify your email within 72 hours to activate it.'
-        : 'Alias created!',
+        ? emailSent
+          ? 'Alias created! Check your inbox and verify your email within 72 hours to activate it.'
+          : 'Alias created, but we failed to send the verification email. Please use the resend endpoint to try again.'
+        : emailSent
+          ? 'Alias created!'
+          : 'Alias created, but we failed to send the management link email. Please use the resend endpoint to try again.',
     });
   } catch (error) {
-    logger.error('Create public alias error:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to create alias',
-    });
+    handleCreateError(error, res, 'Create public alias');
   }
 }
 
@@ -457,6 +479,10 @@ export async function updateAliasByToken(req: Request, res: Response): Promise<v
       res.status(400).json({ success: false, error: 'isActive and replyEnabled must be booleans' });
       return;
     }
+    if (replyEnabled === true) {
+      res.status(400).json({ success: false, error: 'Replies are not supported' });
+      return;
+    }
 
     const alias = await prisma.alias.findUnique({
       where: { managementToken: token },
@@ -532,15 +558,18 @@ export async function deleteAliasByToken(req: Request, res: Response): Promise<v
       return;
     }
 
-    await prisma.alias.delete({ where: { id: alias.id } });
-
-    // Update domain count
-    await prisma.domain.update({
-      where: { id: alias.domainId },
-      data: { aliasCount: { decrement: 1 } },
+    await prisma.$transaction(async (tx) => {
+      await tx.alias.delete({ where: { id: alias.id } });
+      await tx.domain.update({
+        where: { id: alias.domainId },
+        data: { aliasCount: { decrement: 1 } },
+      });
     });
 
-    await invalidateAliasCache(alias.fullAddress);
+    await Promise.all([
+      invalidateAliasCache(alias.fullAddress),
+      invalidateDomainsCache(),
+    ]);
 
     logger.info(`Alias deleted via token: ${alias.fullAddress}`);
 
@@ -549,6 +578,13 @@ export async function deleteAliasByToken(req: Request, res: Response): Promise<v
       message: 'Alias deleted successfully',
     });
   } catch (error) {
+    if ((error as { code?: string })?.code === 'P2025') {
+      res.status(404).json({
+        success: false,
+        error: 'Alias not found or invalid management token',
+      });
+      return;
+    }
     logger.error('Delete alias by token error:', error);
     res.status(500).json({
       success: false,
@@ -715,7 +751,8 @@ export async function unblockSender(req: Request, res: Response): Promise<void> 
 export async function createPrivateAlias(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
     const userId = req.user!.id;
-    const { destinationEmail, domainId, customAlias, label, description, expiresIn } = getBody(req);
+    const body = getBody(req);
+    const { destinationEmail, domainId, customAlias, label, description } = body;
 
     if (destinationEmail !== undefined && destinationEmail !== null && destinationEmail !== '') {
       if (!isValidEmail(destinationEmail)) {
@@ -734,29 +771,12 @@ export async function createPrivateAlias(req: AuthenticatedRequest, res: Respons
       }
     }
 
-    if (domainId !== undefined && domainId !== null && typeof domainId !== 'string') {
-      res.status(400).json({ success: false, error: 'Invalid domain selected' });
+    const common = validateCreateFields(body);
+    if (common.error) {
+      res.status(400).json({ success: false, error: common.error });
       return;
     }
 
-    if (customAlias !== undefined && customAlias !== null && typeof customAlias !== 'string') {
-      res.status(400).json({ success: false, error: 'Invalid alias format' });
-      return;
-    }
-
-    const textError = validateLabelAndDescription(label, description);
-    if (textError) {
-      res.status(400).json({ success: false, error: textError });
-      return;
-    }
-
-    const expiry = parseExpiresInDays(expiresIn);
-    if (!expiry.valid) {
-      res.status(400).json({ success: false, error: EXPIRES_IN_ERROR });
-      return;
-    }
-
-    // Get user with their limits
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -779,31 +799,19 @@ export async function createPrivateAlias(req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    // Use user's email if no destination provided (decrypt if encrypted)
-    let fallbackEmail = user.email;
-    if (!destinationEmail && user.isEmailEncrypted && user.emailIv && user.emailSalt && user.emailAuthTag) {
-      const encryptedData: EncryptedData = {
-        ciphertext: user.email,
-        iv: user.emailIv,
-        salt: user.emailSalt,
-        authTag: user.emailAuthTag,
-      };
-      fallbackEmail = decryptEmail(encryptedData, userId);
-    }
+    const fallbackEmail = destinationEmail
+      ? ''
+      : decryptStoredEmail(
+          {
+            ciphertext: user.email,
+            iv: user.emailIv,
+            salt: user.emailSalt,
+            authTag: user.emailAuthTag,
+            isEncrypted: user.isEmailEncrypted,
+          },
+          userId
+        );
     const email = ((destinationEmail as string) || fallbackEmail).toLowerCase();
-
-    // Check alias limit
-    const aliasCount = await prisma.alias.count({
-      where: { userId },
-    });
-
-    if (aliasCount >= (user.maxAliases || MAX_ALIASES_PER_USER)) {
-      res.status(400).json({
-        success: false,
-        error: `Maximum number of aliases (${user.maxAliases || MAX_ALIASES_PER_USER}) reached`,
-      });
-      return;
-    }
 
     // Get domain (private aliases may use any active domain)
     const domain = domainId
@@ -817,66 +825,8 @@ export async function createPrivateAlias(req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    // Handle custom or generated alias
-    let aliasName: string;
-
-    if (customAlias) {
-      if (!ALLOW_CUSTOM_ALIASES) {
-        res.status(400).json({
-          success: false,
-          error: 'Custom aliases are not allowed',
-        });
-        return;
-      }
-
-      if (!isValidCustomAlias(customAlias)) {
-        res.status(400).json({
-          success: false,
-          error: 'Invalid or reserved alias format',
-        });
-        return;
-      }
-
-      const existing = await prisma.alias.findFirst({
-        where: { alias: customAlias.toLowerCase(), domainId: domain.id },
-      });
-
-      if (existing) {
-        res.status(409).json({
-          success: false,
-          error: 'This alias is already taken',
-        });
-        return;
-      }
-
-      aliasName = customAlias.toLowerCase();
-    } else {
-      let attempts = 0;
-      do {
-        aliasName = generateAlias();
-        const existing = await prisma.alias.findFirst({
-          where: { alias: aliasName, domainId: domain.id },
-        });
-        if (!existing) break;
-        attempts++;
-      } while (attempts < 10);
-
-      if (attempts >= 10) {
-        res.status(500).json({
-          success: false,
-          error: 'Failed to generate unique alias',
-        });
-        return;
-      }
-    }
-
-    const fullAddress = createFullAliasEmail(aliasName, domain.domain);
     const replyPrefix = generateReplyPrefix();
-
-    // Generate ID for encryption key derivation
     const aliasId = crypto.randomUUID();
-
-    // Encrypt the destination email
     const encryptedData = encryptEmail(email, aliasId);
     const emailHash = hashEmail(email);
 
@@ -884,64 +834,82 @@ export async function createPrivateAlias(req: AuthenticatedRequest, res: Respons
     // verified address. Any other destination must be verified by its owner.
     const ownsDestination = !!user.emailVerified && !!user.emailHash && user.emailHash === emailHash;
     const verified = !REQUIRE_VERIFICATION || ownsDestination;
+    const maxAllowed = user.maxAliases || MAX_ALIASES_PER_USER;
 
-    const newAlias = await prisma.alias.create({
-      data: {
-        id: aliasId,
-        alias: aliasName,
-        domainId: domain.id,
-        fullAddress,
-        destinationEmail: encryptedData.ciphertext,
-        destinationIv: encryptedData.iv,
-        destinationSalt: encryptedData.salt,
-        destinationAuthTag: encryptedData.authTag,
-        destinationHash: emailHash,
-        isEncrypted: true,
-        emailVerified: verified,
-        label: (label as string | null | undefined) || null,
-        description: (description as string | null | undefined) || null,
-        isActive: verified,
-        isPrivate: true,
-        userId,
-        replyPrefix,
-        replyEnabled: false,
-        expiresAt: expiry.days ? calculateExpiresAt(expiry.days) : null,
+    const newAlias = await prisma.$transaction(
+      async (tx) => {
+        const aliasCount = await tx.alias.count({ where: { userId } });
+        if (aliasCount >= maxAllowed) {
+          throw new ClientError(400, `Maximum number of aliases (${maxAllowed}) reached`);
+        }
+
+        const aliasName = await resolveAliasName(tx, (customAlias as string) || undefined, domain.id);
+        const fullAddress = createFullAliasEmail(aliasName, domain.domain);
+
+        const created = await tx.alias.create({
+          data: {
+            id: aliasId,
+            alias: aliasName,
+            domainId: domain.id,
+            fullAddress,
+            destinationEmail: encryptedData.ciphertext,
+            destinationIv: encryptedData.iv,
+            destinationSalt: encryptedData.salt,
+            destinationAuthTag: encryptedData.authTag,
+            destinationHash: emailHash,
+            isEncrypted: true,
+            emailVerified: verified,
+            label: (label as string | null | undefined) || null,
+            description: (description as string | null | undefined) || null,
+            isActive: verified,
+            isPrivate: true,
+            userId,
+            replyPrefix,
+            replyEnabled: false,
+            expiresAt: common.expiryDays ? calculateExpiresAt(common.expiryDays) : null,
+          },
+          include: {
+            domain: { select: { id: true, domain: true } },
+          },
+        });
+
+        await tx.domain.update({
+          where: { id: domain.id },
+          data: { aliasCount: { increment: 1 } },
+        });
+
+        return created;
       },
-      include: {
-        domain: { select: { id: true, domain: true } },
-      },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
 
-    // Update domain count
-    await prisma.domain.update({
-      where: { id: domain.id },
-      data: { aliasCount: { increment: 1 } },
-    });
+    await Promise.all([
+      invalidateAliasCache(newAlias.fullAddress),
+      invalidateDomainsCache(),
+    ]);
 
-    await invalidateAliasCache(fullAddress);
-
+    let emailSent = true;
     if (!verified) {
-      await sendAliasVerificationEmail(email, fullAddress, newAlias.id);
+      emailSent = await sendAliasVerificationEmail(email, newAlias.fullAddress, newAlias.id);
+      if (!emailSent) {
+        logger.warn(`Failed to send verification email for private alias ${newAlias.fullAddress}`);
+      }
     }
 
-    logger.info(`Private alias created: ${fullAddress} for user ${userId}`);
+    logger.info(`Private alias created: ${newAlias.fullAddress} for user ${userId}`);
 
-    const safeAlias = decryptAliasForResponse(newAlias);
-    // Override with the known plaintext email (we have it from the request)
-    safeAlias.destinationEmail = email;
+    const { destinationIv: _iv, destinationSalt: _salt, destinationAuthTag: _tag, isEncrypted: _enc, destinationHash: _hash, ...safeAlias } = newAlias;
     res.status(201).json({
       success: true,
-      data: safeAlias,
+      data: { ...safeAlias, destinationEmail: email },
       message: verified
         ? 'Alias created successfully'
-        : 'Alias created. Verify the destination email address to activate it.',
+        : emailSent
+          ? 'Alias created. Verify the destination email address to activate it.'
+          : 'Alias created, but we failed to send the verification email. Please use the resend endpoint to try again.',
     });
   } catch (error) {
-    logger.error('Create private alias error:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to create alias',
-    });
+    handleCreateError(error, res, 'Create private alias');
   }
 }
 
@@ -959,7 +927,11 @@ export async function getAliases(req: AuthenticatedRequest, res: Response): Prom
 
     const where: { userId: string; isActive?: boolean } = { userId };
 
-    if (typeof active === 'string') {
+    if (active !== undefined) {
+      if (active !== 'true' && active !== 'false') {
+        res.status(400).json({ success: false, error: 'active must be true or false' });
+        return;
+      }
       where.isActive = active === 'true';
     }
 
@@ -1060,6 +1032,10 @@ export async function updateAlias(req: AuthenticatedRequest, res: Response): Pro
       res.status(400).json({ success: false, error: 'isActive and replyEnabled must be booleans' });
       return;
     }
+    if (replyEnabled === true) {
+      res.status(400).json({ success: false, error: 'Replies are not supported' });
+      return;
+    }
 
     // expiresAt: null clears it; otherwise a date in the future within the max window
     let parsedExpiresAt: Date | null | undefined = undefined;
@@ -1153,14 +1129,18 @@ export async function deleteAlias(req: AuthenticatedRequest, res: Response): Pro
       return;
     }
 
-    await prisma.alias.delete({ where: { id } });
-
-    await prisma.domain.update({
-      where: { id: existing.domainId },
-      data: { aliasCount: { decrement: 1 } },
+    await prisma.$transaction(async (tx) => {
+      await tx.alias.delete({ where: { id } });
+      await tx.domain.update({
+        where: { id: existing.domainId },
+        data: { aliasCount: { decrement: 1 } },
+      });
     });
 
-    await invalidateAliasCache(existing.fullAddress);
+    await Promise.all([
+      invalidateAliasCache(existing.fullAddress),
+      invalidateDomainsCache(),
+    ]);
 
     logger.info(`Alias deleted: ${existing.fullAddress}`);
 
@@ -1169,6 +1149,13 @@ export async function deleteAlias(req: AuthenticatedRequest, res: Response): Pro
       message: 'Alias deleted successfully',
     });
   } catch (error) {
+    if ((error as { code?: string })?.code === 'P2025') {
+      res.status(404).json({
+        success: false,
+        error: 'Alias not found',
+      });
+      return;
+    }
     logger.error('Delete alias error:', error);
     res.status(500).json({
       success: false,

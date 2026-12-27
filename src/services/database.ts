@@ -15,4 +15,9 @@ const prisma = new PrismaClient({
     : ['error'],
 });
 
+export async function disconnectDatabase(): Promise<void> {
+  await prisma.$disconnect();
+  await pool.end();
+}
+
 export default prisma;

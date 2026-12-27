@@ -116,21 +116,6 @@ export async function cacheDelete(cacheKey: string): Promise<boolean> {
   }
 }
 
-export async function cacheDeletePattern(pattern: string): Promise<boolean> {
-  if (!redis || !isConnected) return false;
-
-  try {
-    const keys = await redis.keys(key(pattern));
-    if (keys.length > 0) {
-      await redis.del(...keys);
-    }
-    return true;
-  } catch (error) {
-    logger.error('Cache delete pattern error:', error);
-    return false;
-  }
-}
-
 // ============================================================================
 // Rate Limiting Functions
 // ============================================================================
@@ -234,26 +219,6 @@ export async function recordDelivery(
 }
 
 // ============================================================================
-// Session/Token Functions
-// ============================================================================
-
-export async function storeToken(
-  tokenKey: string,
-  data: unknown,
-  ttlSeconds: number
-): Promise<boolean> {
-  return cacheSet(`token:${tokenKey}`, data, ttlSeconds);
-}
-
-export async function getToken<T>(tokenKey: string): Promise<T | null> {
-  return cacheGet<T>(`token:${tokenKey}`);
-}
-
-export async function deleteToken(tokenKey: string): Promise<boolean> {
-  return cacheDelete(`token:${tokenKey}`);
-}
-
-// ============================================================================
 // Alias Lookup Cache
 // ============================================================================
 
@@ -282,7 +247,10 @@ export async function getCachedDomains<T>(): Promise<T | null> {
 }
 
 export async function invalidateDomainsCache(): Promise<void> {
-  await cacheDelete('domains:active');
+  await Promise.all([
+    cacheDelete('domains:active'),
+    cacheDelete('domains:active:names'),
+  ]);
 }
 
 // ============================================================================
@@ -305,13 +273,9 @@ export default {
   cacheGet,
   cacheSet,
   cacheDelete,
-  cacheDeletePattern,
   checkRateLimit,
   isDeliveryRecorded,
   recordDelivery,
-  storeToken,
-  getToken,
-  deleteToken,
   cacheAlias,
   getCachedAlias,
   invalidateAliasCache,

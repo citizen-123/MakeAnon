@@ -1,7 +1,23 @@
 import prisma from './database';
-import { invalidateDomainsCache, cacheDomains, getCachedDomains } from './redis';
+import { invalidateDomainsCache, cacheDomains, getCachedDomains, cacheGet, cacheSet } from './redis';
 import { DomainInfo, CreateDomainInput } from '../types';
 import logger from '../utils/logger';
+
+/**
+ * Get all active domain names (public and private) for inbound SMTP validation.
+ */
+export async function getAllActiveDomainNames(): Promise<string[]> {
+  const cached = await cacheGet<string[]>('domains:active:names');
+  if (cached) return cached;
+
+  const domains = await prisma.domain.findMany({
+    where: { isActive: true },
+    select: { domain: true },
+  });
+  const names = domains.map((d) => d.domain.toLowerCase());
+  await cacheSet('domains:active:names', names, 300);
+  return names;
+}
 
 /**
  * Get all active domains (with caching)
@@ -194,18 +210,19 @@ export async function updateDomain(
  */
 export async function deleteDomain(id: string): Promise<boolean> {
   try {
-    // Check if domain has aliases
+    // Check actual alias rows rather than the cached aliasCount counter
     const domain = await prisma.domain.findUnique({
       where: { id },
-      select: { aliasCount: true, domain: true },
+      select: { domain: true },
     });
 
     if (!domain) {
       return false;
     }
 
-    if (domain.aliasCount > 0) {
-      logger.warn(`Cannot delete domain ${domain.domain} - has ${domain.aliasCount} aliases`);
+    const aliasCount = await prisma.alias.count({ where: { domainId: id } });
+    if (aliasCount > 0) {
+      logger.warn(`Cannot delete domain ${domain.domain} - has ${aliasCount} aliases`);
       return false;
     }
 
@@ -257,43 +274,13 @@ export async function toggleDomainStatus(id: string): Promise<DomainInfo | null>
 }
 
 /**
- * Increment alias count for a domain
- */
-export async function incrementDomainAliasCount(domainId: string): Promise<void> {
-  try {
-    await prisma.domain.update({
-      where: { id: domainId },
-      data: { aliasCount: { increment: 1 } },
-    });
-    await invalidateDomainsCache();
-  } catch (error) {
-    logger.error('Failed to increment domain alias count:', error);
-  }
-}
-
-/**
- * Decrement alias count for a domain
- */
-export async function decrementDomainAliasCount(domainId: string): Promise<void> {
-  try {
-    await prisma.domain.update({
-      where: { id: domainId },
-      data: { aliasCount: { decrement: 1 } },
-    });
-    await invalidateDomainsCache();
-  } catch (error) {
-    logger.error('Failed to decrement domain alias count:', error);
-  }
-}
-
-/**
  * Initialize domains from environment variable
  */
 export async function initializeDomainsFromEnv(): Promise<void> {
   const domainsEnv = process.env.EMAIL_DOMAINS;
   if (!domainsEnv) return;
 
-  const domains = domainsEnv.split(',').map((d) => d.trim().toLowerCase());
+  const domains = domainsEnv.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
 
   for (let i = 0; i < domains.length; i++) {
     const domainName = domains[i];
@@ -312,6 +299,7 @@ export async function initializeDomainsFromEnv(): Promise<void> {
 
 export default {
   getActiveDomains,
+  getAllActiveDomainNames,
   getDomainById,
   getDomainByName,
   getDefaultDomain,
@@ -319,7 +307,5 @@ export default {
   updateDomain,
   deleteDomain,
   toggleDomainStatus,
-  incrementDomainAliasCount,
-  decrementDomainAliasCount,
   initializeDomainsFromEnv,
 };

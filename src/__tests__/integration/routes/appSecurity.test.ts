@@ -86,9 +86,10 @@ describe('app hardening', () => {
     expect(JSON.stringify(res.body)).not.toContain('definitely-not-here-xyz');
   });
 
-  it('serves API docs by default', async () => {
+  it('serves API docs with populated endpoints by default', async () => {
     const res = await request(app).get('/api/docs.json');
     expect(res.status).toBe(200);
+    expect(Object.keys(res.body.paths || {}).length).toBeGreaterThan(0);
   });
 
   describe('with ENABLE_API_DOCS=false', () => {

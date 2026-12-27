@@ -34,6 +34,7 @@ jest.mock('../../../services/database', () => {
 jest.mock('../../../services/redis', () => ({
   getRedisClient: jest.fn().mockReturnValue(null),
   invalidateAliasCache: jest.fn(async () => undefined),
+  invalidateDomainsCache: jest.fn(async () => undefined),
 }));
 
 import prisma from '../../../services/database';
@@ -206,6 +207,17 @@ describe('POST /auth/signup', () => {
     expect(db.user.update).not.toHaveBeenCalled();
   });
 
+  it('preserves dots and +tags in Gmail addresses so hashes match across routes', async () => {
+    const email = 'john.doe+work@gmail.com';
+    db.user.findUnique.mockResolvedValue(null);
+
+    const res = await signup(freshIp(), { email, password: PASSWORD });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.user.email).toBe(email);
+    expect(db.user.create.mock.calls[0][0].data.emailHash).toBe(hashEmail(email));
+  });
+
   it('limits signups to 5 per hour per IP', async () => {
     const ip = freshIp();
     db.user.findUnique.mockResolvedValue(null);
@@ -283,5 +295,41 @@ describe('DELETE /auth/account', () => {
     expect(invalidate.mock.calls.map((c) => c[0]).sort()).toEqual(
       ['one@d1.test', 'three@d2.test', 'two@d1.test']
     );
+  });
+
+  it('rejects non-string password with 400 instead of 500', async () => {
+    const email = freshEmail();
+    const user = makeUser(email);
+    db.user.findUnique.mockResolvedValue(user);
+    const token = jwt.sign({ id: user.id, tv: 0 }, JWT_SECRET, { algorithm: 'HS256' });
+
+    const res = await request(app)
+      .delete('/api/v1/auth/account')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 12345 });
+
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('PUT /auth/profile', () => {
+  it('rejects non-string and >100-char names with 400', async () => {
+    const email = freshEmail();
+    const user = makeUser(email);
+    db.user.findUnique.mockResolvedValue(user);
+    const token = jwt.sign({ id: user.id, tv: 0 }, JWT_SECRET, { algorithm: 'HS256' });
+
+    const badType = await request(app)
+      .put('/api/v1/auth/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: { set: 'injected' } });
+    const tooLong = await request(app)
+      .put('/api/v1/auth/profile')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'a'.repeat(101) });
+
+    expect(badType.status).toBe(400);
+    expect(tooLong.status).toBe(400);
+    expect(db.user.update).not.toHaveBeenCalled();
   });
 });

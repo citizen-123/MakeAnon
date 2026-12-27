@@ -7,7 +7,7 @@ import {
   deleteDomainHandler,
   toggleDomainHandler,
 } from '../controllers/domainController';
-import { authenticate } from '../middleware/auth';
+import { authenticate, requireAdmin } from '../middleware/auth';
 
 const router = Router();
 
@@ -16,10 +16,10 @@ router.get('/', listDomains);
 router.get('/:id', getDomain);
 
 // Admin routes
-router.post('/', authenticate, createDomainHandler);
-router.put('/:id', authenticate, updateDomainHandler);
-router.patch('/:id', authenticate, updateDomainHandler);
-router.delete('/:id', authenticate, deleteDomainHandler);
-router.post('/:id/toggle', authenticate, toggleDomainHandler);
+router.post('/', authenticate, requireAdmin, createDomainHandler);
+router.put('/:id', authenticate, requireAdmin, updateDomainHandler);
+router.patch('/:id', authenticate, requireAdmin, updateDomainHandler);
+router.delete('/:id', authenticate, requireAdmin, deleteDomainHandler);
+router.post('/:id/toggle', authenticate, requireAdmin, toggleDomainHandler);
 
 export default router;

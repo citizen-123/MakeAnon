@@ -10,11 +10,6 @@ export interface AuthenticatedRequest extends Request {
     email: string;
     isAdmin: boolean;
   };
-  apiKey?: {
-    id: string;
-    userId: string;
-    scopes: string[];
-  };
 }
 
 /**
@@ -117,6 +112,7 @@ export interface EmailAttachment {
   contentType: string;
   size: number;
   content: Buffer;
+  cid?: string;
 }
 
 export interface ForwardResult {
@@ -232,30 +228,6 @@ export interface RecentActivity {
   label: string | null;
   lastForwardAt: Date | null;
   forwardCount: number;
-}
-
-// ============================================================================
-// Webhook Types
-// ============================================================================
-
-export type WebhookEvent =
-  | 'alias.created'
-  | 'alias.deleted'
-  | 'alias.updated'
-  | 'email.received'
-  | 'email.forwarded'
-  | 'email.blocked'
-  | 'email.failed';
-
-export interface WebhookPayload {
-  event: WebhookEvent;
-  timestamp: string;
-  data: Record<string, unknown>;
-}
-
-export interface CreateWebhookInput {
-  url: string;
-  events: WebhookEvent[];
 }
 
 // ============================================================================

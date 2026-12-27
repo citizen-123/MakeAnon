@@ -9,9 +9,8 @@ import express, { Express } from 'express';
 import request from 'supertest';
 
 // Mock dependencies
-jest.mock('../../../services/database', () => ({
-  __esModule: true,
-  default: {
+jest.mock('../../../services/database', () => {
+  const db = {
     alias: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -36,15 +35,19 @@ jest.mock('../../../services/database', () => ({
       count: jest.fn()
     },
     $connect: jest.fn(),
-    $disconnect: jest.fn()
-  }
-}));
+    $disconnect: jest.fn(),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    $transaction: jest.fn(async (fn: any) => fn(db)),
+  };
+  return { __esModule: true, default: db };
+});
 
 jest.mock('../../../services/redis', () => ({
   checkRateLimit: jest.fn<(...args: any[]) => any>().mockResolvedValue({ allowed: true, remaining: 9, resetAt: new Date() }),
   cacheAlias: jest.fn(),
   getCachedAlias: jest.fn<(...args: any[]) => any>().mockResolvedValue(null),
   invalidateAliasCache: jest.fn(),
+  invalidateDomainsCache: jest.fn(),
   getRedisClient: jest.fn().mockReturnValue({
     status: 'ready',
     get: jest.fn(),
@@ -64,10 +67,15 @@ jest.mock('../../../utils/encryption', () => ({
   decryptEmail: jest.fn().mockImplementation((encrypted: { ciphertext: string }) => {
     return Buffer.from(encrypted.ciphertext, 'base64').toString();
   }),
+  decryptStoredEmail: jest.fn().mockImplementation((rec: { ciphertext: string; isEncrypted?: boolean; iv?: string | null; salt?: string | null; authTag?: string | null }) => {
+    if (rec.isEncrypted && rec.iv && rec.salt && rec.authTag) {
+      return Buffer.from(rec.ciphertext, 'base64').toString();
+    }
+    return rec.ciphertext;
+  }),
   hashEmail: jest.fn().mockImplementation((email: string) => {
     return 'hash_' + email.toLowerCase();
   }),
-  isEncryptionEnabled: jest.fn().mockReturnValue(true)
 }));
 
 import prisma from '../../../services/database';
@@ -106,6 +114,8 @@ describe('Alias Controller', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (prisma.$transaction as any).mockImplementation(async (fn: any) => fn(prisma));
 
     // Reset default mock implementations
     mockResolve(prisma.domain.findFirst,{

@@ -8,6 +8,10 @@ module.exports = {
     '**/__tests__/**/*.test.ts',
     '**/*.spec.ts'
   ],
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '/__tests__/e2e/'
+  ],
   moduleFileExtensions: ['ts', 'js', 'json'],
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {

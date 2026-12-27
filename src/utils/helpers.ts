@@ -36,13 +36,6 @@ export function generateReplyPrefix(): string {
 }
 
 /**
- * Hash a string using SHA256
- */
-export function hashString(str: string): string {
-  return crypto.createHash('sha256').update(str).digest('hex');
-}
-
-/**
  * Get configured email domains
  */
 export function getEmailDomains(): string[] {
@@ -59,41 +52,11 @@ export function getDefaultDomain(): string {
 }
 
 /**
- * Check if a domain is valid for aliases
- */
-export function isValidAliasDomain(domain: string): boolean {
-  const domains = getEmailDomains();
-  return domains.includes(domain.toLowerCase());
-}
-
-/**
  * Create full email address from alias and domain
  */
 export function createFullAliasEmail(alias: string, domain?: string): string {
   const emailDomain = domain || getDefaultDomain();
   return `${alias.toLowerCase()}@${emailDomain}`;
-}
-
-/**
- * Extract alias and domain from full email address
- */
-export function parseAliasEmail(email: string): { alias: string; domain: string } | null {
-  const parts = email.toLowerCase().split('@');
-  if (parts.length !== 2) return null;
-
-  const [alias, domain] = parts;
-  if (!isValidAliasDomain(domain)) return null;
-
-  return { alias, domain };
-}
-
-/**
- * Check if email matches a reply address pattern
- */
-export function isReplyAddress(email: string): boolean {
-  const parsed = parseAliasEmail(email);
-  if (!parsed) return false;
-  return parsed.alias.startsWith('r') && parsed.alias.length === 21;
 }
 
 /**
@@ -167,13 +130,6 @@ export function isValidCustomAlias(alias: unknown): alias is string {
     !alias.toLowerCase().startsWith('r') && // Reserved for reply addresses
     !isReservedLocalPart(alias)
   );
-}
-
-/**
- * Sanitize string for safe logging
- */
-export function sanitizeForLog(str: string, maxLength = 100): string {
-  return str.substring(0, maxLength).replace(/[\n\r]/g, ' ');
 }
 
 /**
@@ -265,6 +221,15 @@ export const MAX_DESCRIPTION_LENGTH = 500;
 export const MAX_REASON_LENGTH = 200;
 
 /**
+ * Return req.body as a plain record, or {} if missing/non-object/array
+ */
+export function getBody(req: { body?: unknown }): Record<string, unknown> {
+  return req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? (req.body as Record<string, unknown>)
+    : {};
+}
+
+/**
  * Parse page/limit query params, clamping to sane bounds with NaN fallback
  */
 export function parsePagination(
@@ -280,53 +245,6 @@ export function parsePagination(
   if (!Number.isFinite(limit)) limit = defaultLimit;
   limit = Math.min(Math.max(limit, 1), maxLimit);
   return { page, limit, skip: (page - 1) * limit };
-}
-
-/**
- * Check if a date is expired
- */
-export function isExpired(date: Date | null): boolean {
-  if (!date) return false;
-  return new Date() > new Date(date);
-}
-
-/**
- * Format date for display
- */
-export function formatDate(date: Date): string {
-  return new Date(date).toISOString();
-}
-
-/**
- * Sleep for a specified number of milliseconds
- */
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Retry a function with exponential backoff
- */
-export async function retryWithBackoff<T>(
-  fn: () => Promise<T>,
-  maxRetries = 3,
-  baseDelayMs = 1000
-): Promise<T> {
-  let lastError: Error | undefined;
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (error) {
-      lastError = error as Error;
-      if (attempt < maxRetries - 1) {
-        const delay = baseDelayMs * Math.pow(2, attempt);
-        await sleep(delay);
-      }
-    }
-  }
-
-  throw lastError;
 }
 
 // List of known disposable email domains

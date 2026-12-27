@@ -6,8 +6,8 @@ import {
   sendAliasVerificationEmail,
 } from '../services/verificationService';
 import { invalidateAliasCache } from '../services/redis';
-import { createManagementUrl, isValidEmail } from '../utils/helpers';
-import { hashEmail, decryptEmail, EncryptedData } from '../utils/encryption';
+import { createManagementUrl, isValidEmail, getBody } from '../utils/helpers';
+import { hashEmail, decryptStoredEmail } from '../utils/encryption';
 import logger from '../utils/logger';
 
 const RESEND_VERIFICATION_MESSAGE =
@@ -27,16 +27,16 @@ function getDestinationEmail(alias: {
   destinationAuthTag: string | null;
   isEncrypted: boolean;
 }): string {
-  if (alias.isEncrypted && alias.destinationIv && alias.destinationSalt && alias.destinationAuthTag) {
-    const encryptedData: EncryptedData = {
+  return decryptStoredEmail(
+    {
       ciphertext: alias.destinationEmail,
       iv: alias.destinationIv,
       salt: alias.destinationSalt,
       authTag: alias.destinationAuthTag,
-    };
-    return decryptEmail(encryptedData, alias.id);
-  }
-  return alias.destinationEmail;
+      isEncrypted: alias.isEncrypted,
+    },
+    alias.id
+  );
 }
 
 function isNonEmptyString(value: unknown, maxLength = 320): value is string {
@@ -150,7 +150,7 @@ export async function verifyAliasEmail(req: Request, res: Response): Promise<voi
  * can't learn whether an alias exists or whether sending succeeded.
  */
 export async function resendVerification(req: Request, res: Response): Promise<void> {
-  const { aliasId, email } = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const { aliasId, email } = getBody(req);
 
   if (
     (aliasId !== undefined && !isNonEmptyString(aliasId, 64)) ||
@@ -206,7 +206,7 @@ export async function resendVerification(req: Request, res: Response): Promise<v
  */
 export async function resendManagementLink(req: Request, res: Response): Promise<void> {
   try {
-    const { aliasAddress, destinationEmail } = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const { aliasAddress, destinationEmail } = getBody(req);
 
     if (!isNonEmptyString(aliasAddress, 320) || !isValidEmail(destinationEmail)) {
       res.status(400).json({

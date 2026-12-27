@@ -2,9 +2,9 @@ import { body, ValidationChain } from 'express-validator';
 
 export const validateSignup: ValidationChain[] = [
   body('email')
+    .trim()
     .isEmail()
     .withMessage('Please provide a valid email address')
-    .normalizeEmail()
     .toLowerCase(),
   body('password')
     .isLength({ min: 8 })
@@ -20,9 +20,9 @@ export const validateSignup: ValidationChain[] = [
 
 export const validateLogin: ValidationChain[] = [
   body('email')
+    .trim()
     .isEmail()
     .withMessage('Please provide a valid email address')
-    .normalizeEmail()
     .toLowerCase(),
   body('password')
     .notEmpty()

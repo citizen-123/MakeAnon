@@ -4,34 +4,26 @@
  * Tests for all helper functions used across the application
  */
 
-import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import {
   generateAlias,
   generateSecureToken,
   generateManagementToken,
   generateReplyPrefix,
-  hashString,
   getEmailDomains,
   getDefaultDomain,
-  isValidAliasDomain,
   createFullAliasEmail,
-  parseAliasEmail,
-  isReplyAddress,
   isValidEmail,
   isValidCustomAlias,
-  sanitizeForLog,
   parseEmailAddress,
   getBaseUrl,
   createManagementUrl,
   createVerificationUrl,
   parseExpiresInDays,
   parsePagination,
+  getBody,
   validateOptionalText,
   calculateExpiresAt,
-  isExpired,
-  formatDate,
-  sleep,
-  retryWithBackoff,
   isDisposableEmail
 } from '../../../utils/helpers';
 
@@ -144,36 +136,6 @@ describe('Helper Utilities', () => {
     });
   });
 
-  describe('hashString', () => {
-    it('should return a 64-character SHA256 hex hash', () => {
-      const hash = hashString('test');
-      expect(hash).toHaveLength(64);
-      expect(/^[a-f0-9]+$/.test(hash)).toBe(true);
-    });
-
-    it('should return consistent hashes for the same input', () => {
-      const hash1 = hashString('test');
-      const hash2 = hashString('test');
-      expect(hash1).toBe(hash2);
-    });
-
-    it('should return different hashes for different inputs', () => {
-      const hash1 = hashString('test1');
-      const hash2 = hashString('test2');
-      expect(hash1).not.toBe(hash2);
-    });
-
-    it('should handle empty strings', () => {
-      const hash = hashString('');
-      expect(hash).toHaveLength(64);
-    });
-
-    it('should handle unicode characters', () => {
-      const hash = hashString('测试emoji🎉');
-      expect(hash).toHaveLength(64);
-    });
-  });
-
   describe('getEmailDomains', () => {
     it('should return configured domains', () => {
       const domains = getEmailDomains();
@@ -206,21 +168,6 @@ describe('Helper Utilities', () => {
     });
   });
 
-  describe('isValidAliasDomain', () => {
-    it('should return true for valid domains', () => {
-      expect(isValidAliasDomain('test.example.com')).toBe(true);
-      expect(isValidAliasDomain('alias.test.com')).toBe(true);
-    });
-
-    it('should return false for invalid domains', () => {
-      expect(isValidAliasDomain('invalid.com')).toBe(false);
-    });
-
-    it('should be case-insensitive', () => {
-      expect(isValidAliasDomain('TEST.EXAMPLE.COM')).toBe(true);
-    });
-  });
-
   describe('createFullAliasEmail', () => {
     it('should create full email with default domain', () => {
       const email = createFullAliasEmail('myalias');
@@ -235,50 +182,6 @@ describe('Helper Utilities', () => {
     it('should lowercase the alias', () => {
       const email = createFullAliasEmail('MyAlias');
       expect(email).toBe('myalias@test.example.com');
-    });
-  });
-
-  describe('parseAliasEmail', () => {
-    it('should parse valid alias email', () => {
-      const result = parseAliasEmail('myalias@test.example.com');
-      expect(result).toEqual({ alias: 'myalias', domain: 'test.example.com' });
-    });
-
-    it('should return null for invalid domain', () => {
-      const result = parseAliasEmail('myalias@invalid.com');
-      expect(result).toBeNull();
-    });
-
-    it('should return null for malformed email', () => {
-      expect(parseAliasEmail('not-an-email')).toBeNull();
-      expect(parseAliasEmail('multiple@at@signs.com')).toBeNull();
-    });
-
-    it('should normalize to lowercase', () => {
-      const result = parseAliasEmail('MyAlias@TEST.EXAMPLE.COM');
-      expect(result).toEqual({ alias: 'myalias', domain: 'test.example.com' });
-    });
-  });
-
-  describe('isReplyAddress', () => {
-    it('should return true for valid reply addresses', () => {
-      // Reply prefix is 'r' + 20 chars = 21 total
-      expect(isReplyAddress('rabcdefghijklmnopqrst@test.example.com')).toBe(true);
-    });
-
-    it('should return false for non-reply addresses', () => {
-      expect(isReplyAddress('myalias@test.example.com')).toBe(false);
-      expect(isReplyAddress('abc@test.example.com')).toBe(false);
-    });
-
-    it('should return false for wrong length reply-like addresses', () => {
-      expect(isReplyAddress('r12345@test.example.com')).toBe(false); // Too short
-      expect(isReplyAddress('rabcdefghijkl@test.example.com')).toBe(false); // Old 13-char length
-      expect(isReplyAddress('rabcdefghijklmnopqrstuv@test.example.com')).toBe(false); // Too long
-    });
-
-    it('should return false for invalid domains', () => {
-      expect(isReplyAddress('rabcdefghijklmnopqrst@invalid.com')).toBe(false);
     });
   });
 
@@ -353,6 +256,16 @@ describe('Helper Utilities', () => {
     });
   });
 
+  describe('getBody', () => {
+    it('returns plain object bodies and {} for missing, null, primitive, or array bodies', () => {
+      expect(getBody({ body: { a: 1 } })).toEqual({ a: 1 });
+      expect(getBody({})).toEqual({});
+      expect(getBody({ body: null })).toEqual({});
+      expect(getBody({ body: 'str' })).toEqual({});
+      expect(getBody({ body: ['a'] })).toEqual({});
+    });
+  });
+
   describe('parsePagination', () => {
     it('should clamp and fall back on NaN', () => {
       expect(parsePagination('abc', 'xyz')).toEqual({ page: 1, limit: 20, skip: 0 });
@@ -403,25 +316,6 @@ describe('Helper Utilities', () => {
       expect(isValidCustomAlias('my--alias')).toBe(false);
       expect(isValidCustomAlias('my..alias')).toBe(false);
       expect(isValidCustomAlias('my.-alias')).toBe(false);
-    });
-  });
-
-  describe('sanitizeForLog', () => {
-    it('should truncate long strings', () => {
-      const long = 'a'.repeat(200);
-      const sanitized = sanitizeForLog(long);
-      expect(sanitized).toHaveLength(100);
-    });
-
-    it('should replace newlines with spaces', () => {
-      const withNewlines = 'line1\nline2\rline3';
-      const sanitized = sanitizeForLog(withNewlines);
-      expect(sanitized).toBe('line1 line2 line3');
-    });
-
-    it('should respect custom max length', () => {
-      const sanitized = sanitizeForLog('hello world', 5);
-      expect(sanitized).toBe('hello');
     });
   });
 
@@ -497,84 +391,6 @@ describe('Helper Utilities', () => {
 
         expect(expiresAt.getDate()).toBe(now.getDate());
       });
-    });
-
-    describe('isExpired', () => {
-      it('should return true for past dates', () => {
-        const pastDate = new Date('2020-01-01');
-        expect(isExpired(pastDate)).toBe(true);
-      });
-
-      it('should return false for future dates', () => {
-        const futureDate = new Date('2099-01-01');
-        expect(isExpired(futureDate)).toBe(false);
-      });
-
-      it('should return false for null', () => {
-        expect(isExpired(null)).toBe(false);
-      });
-    });
-
-    describe('formatDate', () => {
-      it('should return ISO formatted date string', () => {
-        const date = new Date('2024-01-15T12:30:00Z');
-        const formatted = formatDate(date);
-        expect(formatted).toBe('2024-01-15T12:30:00.000Z');
-      });
-    });
-  });
-
-  describe('sleep', () => {
-    it('should delay execution', async () => {
-      const start = Date.now();
-      await sleep(100);
-      const elapsed = Date.now() - start;
-
-      expect(elapsed).toBeGreaterThanOrEqual(95); // Allow small variance
-      expect(elapsed).toBeLessThan(200);
-    });
-  });
-
-  describe('retryWithBackoff', () => {
-    it('should return result on first success', async () => {
-      const fn = jest.fn<() => Promise<string>>().mockResolvedValue('success');
-
-      const result = await retryWithBackoff(fn, 3, 10);
-
-      expect(result).toBe('success');
-      expect(fn).toHaveBeenCalledTimes(1);
-    });
-
-    it('should retry on failure', async () => {
-      const fn = jest.fn<() => Promise<string>>()
-        .mockRejectedValueOnce(new Error('fail1'))
-        .mockRejectedValueOnce(new Error('fail2'))
-        .mockResolvedValue('success');
-
-      const result = await retryWithBackoff(fn, 3, 10);
-
-      expect(result).toBe('success');
-      expect(fn).toHaveBeenCalledTimes(3);
-    });
-
-    it('should throw after max retries', async () => {
-      const fn = jest.fn<() => Promise<string>>().mockRejectedValue(new Error('always fails'));
-
-      await expect(retryWithBackoff(fn, 3, 10)).rejects.toThrow('always fails');
-      expect(fn).toHaveBeenCalledTimes(3);
-    });
-
-    it('should use exponential backoff', async () => {
-      const fn = jest.fn<() => Promise<string>>()
-        .mockRejectedValueOnce(new Error('fail'))
-        .mockResolvedValue('success');
-
-      const start = Date.now();
-      await retryWithBackoff(fn, 3, 50);
-      const elapsed = Date.now() - start;
-
-      // First retry after 50ms
-      expect(elapsed).toBeGreaterThanOrEqual(45);
     });
   });
 

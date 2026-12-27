@@ -406,11 +406,21 @@ async function manageWithToken(e) {
             <form class="form" id="blockSenderForm">
                 <div class="form-row">
                     <div class="form-group flex-1">
-                        <input type="email" class="input" placeholder="spammer@example.com" id="publicBlockEmail" required>
+                        <input type="text" class="input" placeholder="spammer@example.com or *@spam.com" id="publicBlockEmail" required>
                     </div>
                     <button type="submit" class="btn btn-outline">Block</button>
                 </div>
             </form>
+
+            ${alias.blockedSenders && alias.blockedSenders.length > 0 ? `
+            <div class="mt-4" id="blockedSendersList">
+                <h4>Blocked Senders (${alias.blockedSenders.length})</h4>
+                ${alias.blockedSenders.map(s => `
+                <div class="detail-row">
+                    <span class="detail-value">${escapeHtml(s.email)}</span>
+                    <button type="button" class="btn btn-outline unblock-sender-btn" data-sender-id="${escapeHtml(s.id)}">Unblock</button>
+                </div>`).join('')}
+            </div>` : ''}
         `;
 
         // Attach event listeners to the buttons
@@ -429,6 +439,10 @@ async function manageWithToken(e) {
         document.getElementById('deleteAliasBtn').addEventListener('click', deletePublicAlias);
 
         document.getElementById('blockSenderForm').addEventListener('submit', blockPublicSender);
+
+        document.querySelectorAll('.unblock-sender-btn').forEach(btn => {
+            btn.addEventListener('click', () => unblockPublicSender(btn.dataset.senderId));
+        });
 
     } catch (error) {
         showToast(error.message, 'error');
@@ -492,15 +506,32 @@ async function blockPublicSender(e) {
     e.preventDefault();
     if (!state.currentManagementToken) return;
 
-    const email = document.getElementById('publicBlockEmail').value;
+    const email = document.getElementById('publicBlockEmail').value.trim();
+    const isPattern = email.includes('*') || email.includes('?');
 
     try {
         await api(`${managePath()}/block`, {
             method: 'POST',
-            body: JSON.stringify({ email })
+            body: JSON.stringify({ email, isPattern })
         });
         showToast('Sender blocked');
         document.getElementById('publicBlockEmail').value = '';
+        document.getElementById('tokenManageForm').dispatchEvent(new Event('submit'));
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
+}
+
+// Unblock sender for public alias
+async function unblockPublicSender(senderId) {
+    if (!state.currentManagementToken || !senderId) return;
+
+    try {
+        await api(`${managePath()}/block/${encodeURIComponent(senderId)}`, {
+            method: 'DELETE'
+        });
+        showToast('Sender unblocked');
+        document.getElementById('tokenManageForm').dispatchEvent(new Event('submit'));
     } catch (error) {
         showToast(error.message, 'error');
     }

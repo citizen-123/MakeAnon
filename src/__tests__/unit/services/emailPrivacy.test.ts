@@ -17,7 +17,7 @@ jest.mock('../../../utils/logger', () => ({
   default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 
-import { forwardEmail, sendNotification, sendReplyEmail, scrubEmailAddresses } from '../../../services/emailService';
+import { forwardEmail, sendNotification, scrubEmailAddresses } from '../../../services/emailService';
 import logger from '../../../utils/logger';
 
 const REAL = 'real.person@private-mail.com';
@@ -73,7 +73,7 @@ describe('forwardEmail privacy', () => {
   });
 });
 
-describe('sendNotification / sendReplyEmail privacy', () => {
+describe('sendNotification privacy', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -81,15 +81,6 @@ describe('sendNotification / sendReplyEmail privacy', () => {
   it('scrubs addresses in notification errors', async () => {
     mockSendMail.mockRejectedValue(new Error(`rejected ${REAL}`));
     const result = await sendNotification(REAL, 's', 't');
-    expect(result.error).not.toContain(REAL);
-    expect(allLogText()).not.toContain(REAL);
-  });
-
-  it('does not log third-party addresses when sending replies', async () => {
-    mockSendMail.mockResolvedValue({ messageId: 'id' });
-    await sendReplyEmail(REAL, 'abc@alias.test.com', 's', 't');
-    mockSendMail.mockRejectedValue(new Error(`rejected ${REAL}`));
-    const result = await sendReplyEmail(REAL, 'abc@alias.test.com', 's', 't');
     expect(result.error).not.toContain(REAL);
     expect(allLogText()).not.toContain(REAL);
   });

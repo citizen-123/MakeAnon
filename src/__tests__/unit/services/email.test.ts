@@ -119,18 +119,28 @@ describe('Email Service', () => {
       expect(callArgs.headers).toBeUndefined();
     });
 
-    it('should set reply-to address when reply prefix provided', async () => {
+    it('should forward attachments including inline cid', async () => {
       const { forwardEmail } = await import('../../../services/emailService');
+      const content = Buffer.from('pdf-bytes');
       await forwardEmail(
-        originalMessage,
+        {
+          ...originalMessage,
+          attachments: [
+            { filename: 'invoice.pdf', contentType: 'application/pdf', size: content.length, content },
+            { filename: 'logo.png', contentType: 'image/png', size: 4, content: Buffer.from('png!'), cid: 'logo@cid' },
+          ],
+        },
         'user@example.com',
-        'alias@makeanon.com',
-        'r123abc'
+        'alias@makeanon.com'
       );
 
       expect(mockSendMail).toHaveBeenCalledWith(
         expect.objectContaining({
-          replyTo: 'r123abc@makeanon.com'
+          replyTo: 'sender@external.com',
+          attachments: [
+            { filename: 'invoice.pdf', content, contentType: 'application/pdf' },
+            { filename: 'logo.png', content: Buffer.from('png!'), contentType: 'image/png', cid: 'logo@cid' },
+          ],
         })
       );
     });
@@ -193,62 +203,33 @@ describe('Email Service', () => {
         })
       );
     });
-  });
 
-  describe('sendReplyEmail', () => {
-    it('should send reply email successfully', async () => {
-      const { sendReplyEmail } = await import('../../../services/emailService');
-      const result = await sendReplyEmail(
-        'original@sender.com',
-        'alias@makeanon.com',
-        'Re: Test Subject',
-        'Reply text',
-        '<p>Reply HTML</p>'
+    it('should insert banner immediately after opening <body> tag for full HTML documents', async () => {
+      const { forwardEmail } = await import('../../../services/emailService');
+      const fullHtml = '<!DOCTYPE html><html><head><title>Hi</title></head><BODY class="main"><p>Hello</p></BODY></html>';
+      await forwardEmail(
+        { ...originalMessage, html: fullHtml },
+        'user@example.com',
+        'alias@makeanon.com'
       );
 
-      expect(result.success).toBe(true);
-      expect(result.messageId).toBeDefined();
+      const sentHtml = (mockSendMail.mock.calls[0][0] as { html: string }).html;
+      expect(sentHtml.startsWith('<!DOCTYPE html><html><head><title>Hi</title></head><BODY class="main">')).toBe(true);
+      expect(sentHtml.indexOf('Forwarded via MakeAnon')).toBeGreaterThan(sentHtml.indexOf('<BODY class="main">'));
+      expect(sentHtml.indexOf('Forwarded via MakeAnon')).toBeLessThan(sentHtml.indexOf('<p>Hello</p>'));
     });
 
-    it('should send from alias address', async () => {
-      const { sendReplyEmail } = await import('../../../services/emailService');
-      await sendReplyEmail(
-        'original@sender.com',
-        'alias@makeanon.com',
-        'Re: Test Subject'
+    it('should prepend banner when HTML has no <body> tag', async () => {
+      const { forwardEmail } = await import('../../../services/emailService');
+      await forwardEmail(
+        { ...originalMessage, html: '<p>Fragment</p>' },
+        'user@example.com',
+        'alias@makeanon.com'
       );
 
-      expect(mockSendMail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          from: 'alias@makeanon.com'
-        })
-      );
-    });
-
-    it('should not include identifying headers on reply', async () => {
-      const { sendReplyEmail } = await import('../../../services/emailService');
-      await sendReplyEmail(
-        'original@sender.com',
-        'alias@makeanon.com',
-        'Re: Test Subject'
-      );
-
-      const callArgs = mockSendMail.mock.calls[0][0] as Record<string, unknown>;
-      expect(callArgs.headers).toBeUndefined();
-    });
-
-    it('should handle send failure', async () => {
-      mockSendMail.mockRejectedValue(new Error('Reply failed'));
-
-      const { sendReplyEmail } = await import('../../../services/emailService');
-      const result = await sendReplyEmail(
-        'original@sender.com',
-        'alias@makeanon.com',
-        'Re: Test'
-      );
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('Reply failed');
+      const sentHtml = (mockSendMail.mock.calls[0][0] as { html: string }).html;
+      expect(sentHtml.indexOf('Forwarded via MakeAnon')).toBeLessThan(sentHtml.indexOf('<p>Fragment</p>'));
+      expect(sentHtml.endsWith('<p>Fragment</p>')).toBe(true);
     });
   });
 
